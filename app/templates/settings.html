@@ -27,10 +27,11 @@
 <div class="card pad"><h2>What to do</h2>
   <label class="field">Subtitle language
     <select class="input" name="subtitle_language">{% for c, n in lang_choices() %}<option value="{{ c }}" {{ 'selected' if s.subtitle_language == c }}>{{ n }}</option>{% endfor %}</select></label>
+  {{ tog('monitor_new', 'Monitor new shows and movies', 'When Sonarr/Radarr add something new, start checking it right away. Off: you pick shows one by one (Monitor button).') }}
   {{ tog('dry_run', 'Dry run', 'Check and report only. Nothing is written until you turn this off.') }}
   {{ tog('auto_fix', 'Re-time out-of-sync subtitles automatically', 'Shifts, stretches or splits the timing, then re-checks it at new spots before saving.') }}
   {{ tog('auto_generate_bad', "Generate a new subtitle when one can't be fixed", 'Wrong episode, wrong language, or a timing mess. The old one is kept in the backup folder.') }}
-  {{ tog('auto_generate_missing', 'Generate subtitles for files that have none', 'Uses the full Whisper model on the whole file. Slow on a CPU: consider quiet hours.') }}
+  {{ tog('auto_generate_missing', 'Generate subtitles for files that have none', 'Uses the full Whisper model on the whole file. Slow on a CPU: consider setting a Schedule.') }}
   {{ tog('assume_untagged_sidecar', 'Treat subtitle files with no language in the name as your language') }}
   {{ tog('check_forced', 'Also check forced subtitles', 'Forced tracks only cover signs and foreign lines, so there is usually too little to check.') }}
   {{ tog('remove_bad_embedded', 'Remove out-of-sync embedded tracks', 'After writing a fixed subtitle file, remux the video without the bad embedded track (no re-encode, original kept as a backup). Skipped for files still seeding.') }}
@@ -49,8 +50,15 @@
   <label class="field">Model for generating subtitles <small>large-v3-turbo is the best quality; on a CPU it's roughly 3× slower than small.</small>
     <select class="input" name="generate_model">{% for m in models %}<option {{ 'selected' if s.generate_model == m }}>{{ m }}</option>{% endfor %}</select></label>
   {{ inp('cpu_threads', 'CPU threads (0 = automatic)', 'number', 'Lower this to leave cores free for Plex.') }}
-  {{ inp('quiet_hours', 'Only generate between (hours, 24h)', help='e.g. 1-7 runs full generations from 1am to 7am. Sync checks always run. Empty = any time.', ph='1-7') }}
   {{ inp('max_line_chars', 'Characters per subtitle line', 'number') }}
+</div>
+
+<div class="card pad"><h2>Schedule</h2>
+  <p class="sub">When Subarr may work on its own. Buttons (Check, Fix, Generate) always run right away, and new imports are still noticed straight away; their check just waits for the next allowed time.</p>
+  <div class="field">Days
+    <div class="days">{% for d in ('Mon','Tue','Wed','Thu','Fri','Sat','Sun') %}<label class="day"><input type="checkbox" name="check_days" value="{{ loop.index0 }}" {{ 'checked' if loop.index0 in (s.check_days or []) }}><span>{{ d }}</span></label>{% endfor %}</div></div>
+  {{ inp('check_hours', 'Run checks between (hours, 24h)', help='e.g. 1-7 checks from 1am to 7am; 22-6 wraps past midnight. Empty = any time on the days above.', ph='any time') }}
+  {{ inp('quiet_hours', 'Generate subtitles between (hours, 24h)', help='Full generations are the heavy part. e.g. 1-7. Empty = any time on the days above.', ph='any time') }}
 </div>
 
 <div class="card pad"><h2>Sync check (advanced)</h2>

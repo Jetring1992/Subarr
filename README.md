@@ -16,6 +16,8 @@ It works alongside Bazarr: Bazarr finds and downloads subtitles, and Subarr make
 - **Generates when it can't fix.** It uses Whisper for a wrong-episode or wrong-language subtitle, a mess with no pattern, or no subtitle at all. With English as the target, it can translate foreign audio straight into English subtitles.
 - **Never guesses.** If there isn't enough dialogue to judge (concerts, music-heavy episodes, silence), the file goes to *Needs review* and nothing is changed.
 - **Undo for everything.** Replaced files are moved into a hidden `.subarr-backup` folder next to the video (kept 30 days by default), and **Restore original** puts them back.
+- **You choose what gets checked.** Shows and movies start unmonitored. Click the bookmark (or **Monitor this**) on the ones you want; Subarr checks their files and every new import. Settings → *Monitor new shows and movies* turns this on for everything Sonarr/Radarr add from then on.
+- **You choose when.** Settings → Schedule sets which days and hours automatic checks may run, plus a separate window for full generations. Buttons always run right away.
 - **Starts in dry-run mode.** It checks and reports what it *would* do until you turn dry run off.
 
 ## How a check works
@@ -94,7 +96,7 @@ These are rough figures for a typical 6–8 core home-server CPU.
 The first scan of a large library takes a while, but only new or changed files are checked after that, including when Bazarr swaps in a new subtitle. Ways to keep it polite:
 - **One job at a time**, with a Pause button.
 - **CPU thread limit** in Settings.
-- **Quiet hours** (e.g. `1-7`): full generations only run overnight, while checks still run any time.
+- **Schedule** (e.g. checks `1-7` on weekdays, generation `2-6`): automatic work only runs in those windows, and the top bar shows *Waiting for schedule* when work is queued for later.
 
 ## Settings worth knowing
 

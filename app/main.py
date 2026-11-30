@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from . import arr, asr, auth, db, languages, notify, settings
 from .engine import engine
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -157,7 +157,9 @@ async def crash_page(request: Request, exc: Exception):
 # ------------------------------------------------------------------ page helpers
 
 def counts():
-    c = {r["status"]: r["n"] for r in db.q("SELECT status, COUNT(*) n FROM files GROUP BY status")}
+    c = {r["status"]: r["n"] for r in db.q(
+        "SELECT f.status, COUNT(*) n FROM files f JOIN items i ON i.app=f.app AND i.item_id=f.item_id "
+        "WHERE i.enabled=1 OR f.status IN ('fixed','generated','gen_queued') GROUP BY f.status")}
     for tab, (_, sts) in TABS.items():
         c["tab_" + tab] = sum(c.get(s, 0) for s in sts)
     c["series"] = (db.q1("SELECT COUNT(*) n FROM items WHERE app='sonarr'") or {}).get("n", 0)
@@ -193,6 +195,7 @@ def render(request, name, **ctx):
         "current": job_label(engine.current),
         "queued": engine.queue_size(),
         "paused": engine.paused,
+        "scheduled": engine.waiting_for_schedule(),
         "user": request.state.user,
         "auth_method": settings.get("auth_method"),
         "target": languages.name(languages.primary()),
@@ -324,9 +327,9 @@ def library(request, app_name, page_title):
         items = [i for i in items if q in (i["title"] or "").lower()]
     if state in states:
         items = [i for i in items if i["state"] == state]
-    if show == "included":
+    if show == "monitored":
         items = [i for i in items if i["enabled"]]
-    elif show == "skipped":
+    elif show == "unmonitored":
         items = [i for i in items if not i["enabled"]]
     # Sonarr-style bar under each poster: share of files in sync / generating / unsure / bad
     agg = {}
@@ -345,7 +348,7 @@ def library(request, app_name, page_title):
         i["good"], i["total"] = parts.get("g", 0), tot
         i["tip"] = f"{parts.get('g', 0)} of {tot} files have good {languages.name(languages.primary())} subtitles" \
             if tot else "No files checked yet"
-    stats = {k: sum(c for i in db.q("SELECT summary FROM items WHERE app=?", (app_name,))
+    stats = {k: sum(c for i in db.q("SELECT summary FROM items WHERE app=? AND enabled=1", (app_name,))
                     for kk, c in (db.jload(i["summary"], {}) or {}).items() if kk in sts)
              for k, sts in (("bad", ("out_of_sync", "bad")), ("missing", ("missing",)),
                             ("generating", ("gen_queued",)), ("review", ("review", "image_only", "error")))}
@@ -374,6 +377,8 @@ def item_page(request: Request, app_name: str, item_id: int):
         return RedirectResponse("/", 303)
     item["m"] = db.jload(item["meta"], {}) or {}
     files = db.q("SELECT * FROM files WHERE app=? AND item_id=? ORDER BY season DESC, episode DESC", (app_name, item_id))
+    if not files and item["file_count"]:
+        engine.enqueue("sync_item", app_name, item_id)  # unmonitored: list its files so single ones can be checked
     changes = {c["file_id"]: c for c in db.q("SELECT * FROM changes WHERE app=? AND item_id=? AND status='active' "
                                               "ORDER BY id", (app_name, item_id))}
     seasons = {}
@@ -394,7 +399,8 @@ def queue_page(request: Request):
         tab = "out_of_sync"
     sts = TABS[tab][1]
     rows = db.q(f"SELECT f.*, i.title FROM files f JOIN items i ON i.app=f.app AND i.item_id=f.item_id "
-                f"WHERE f.status IN ({','.join('?' * len(sts))}) ORDER BY f.updated_at DESC LIMIT 1000", sts)
+                f"WHERE f.status IN ({','.join('?' * len(sts))}) AND (i.enabled=1 OR f.status IN "
+                f"('fixed','generated','gen_queued')) ORDER BY f.updated_at DESC LIMIT 1000", sts)
     for r in rows:
         r["v"] = db.jload(r["verdict"], {}) or {}
     return render(request, "queue.html", tab=tab, rows=rows)
@@ -437,7 +443,7 @@ def health():
 def api_status():
     last = db.q1("SELECT MAX(id) m FROM activity")
     return {"version": __version__, "busy": engine.current is not None, "current": job_label(engine.current),
-            "queued": engine.queue_size(), "paused": engine.paused,
+            "queued": engine.queue_size(), "paused": engine.paused, "scheduled": engine.waiting_for_schedule(),
             "activity": (last or {}).get("m") or 0, "counts": counts(), "dry_run": settings.get("dry_run")}
 
 
@@ -466,6 +472,9 @@ async def api_items(request: Request, action: str):
         if action == "enable":
             for i in ids:
                 engine.enqueue("sync_item", app_name, i)
+        else:
+            for i in ids:
+                engine.refresh_item(app_name, i)
         return {"ok": True}
     if action == "check":  # re-check every file of these items
         n = 0
@@ -524,10 +533,11 @@ async def api_restore(cid: int):
 SETTING_TYPES = {
     "sonarr_url": str, "sonarr_api_key": str, "radarr_url": str, "radarr_api_key": str,
     "auth_method": str, "auth_required": str, "dry_run": bool, "scan_interval_min": int, "path_mappings": str,
-    "subtitle_language": str, "auto_fix": bool, "auto_generate_missing": bool, "auto_generate_bad": bool,
+    "subtitle_language": str, "monitor_new": bool, "auto_fix": bool, "auto_generate_missing": bool, "auto_generate_bad": bool,
     "assume_untagged_sidecar": bool, "check_forced": bool, "remove_bad_embedded": bool, "output_tag": str,
     "check_clips": int, "min_clips": int, "clip_seconds": int, "sync_tolerance": float, "skip_edges_sec": int,
     "whisper_device": str, "check_model": str, "generate_model": str, "cpu_threads": int, "quiet_hours": str,
+    "check_hours": str, "check_days": list,
     "max_line_chars": int, "backup_days": int, "notify_urls": str, "notify_events": list,
     "plex_url": str, "plex_token": str, "plex_path_mappings": str, "jellyfin_url": str, "jellyfin_api_key": str,
 }
@@ -554,6 +564,8 @@ async def api_settings(request: Request):
                 v = max(lo, min(hi, int(v)))
             elif typ is float:
                 v = max(0.1, min(2.0, float(v)))
+            elif typ is list and k == "check_days":
+                v = sorted({int(d) for d in v if str(d).isdigit() and 0 <= int(d) <= 6})
             elif typ is list:
                 v = [e for e in v if e in notify.EVENTS]
             else:
@@ -569,7 +581,7 @@ async def api_settings(request: Request):
            (k in ("check_model", "generate_model") and v not in asr.MODELS) or \
            (k == "whisper_device" and v not in ("auto", "cpu", "cuda")) or \
            (k == "subtitle_language" and v not in languages.LANGS) or \
-           (k == "quiet_hours" and v and not re.match(r"^\d{1,2}-\d{1,2}$", v)) or \
+           (k in ("quiet_hours", "check_hours") and v and not re.match(r"^\d{1,2}-\d{1,2}$", v)) or \
            (k == "output_tag" and v and not re.match(r"^[A-Za-z0-9]{1,16}$", v)):
             errors.append(k)
             continue

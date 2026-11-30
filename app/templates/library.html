@@ -28,8 +28,8 @@
       <div class="menu">
         <div class="mh">Subarr</div>
         <a href="?view={{ view }}&state={{ state }}&show=all" class="{{ 'on' if show == 'all' }}">All</a>
-        <a href="?view={{ view }}&state={{ state }}&show=included" class="{{ 'on' if show == 'included' }}">Included</a>
-        <a href="?view={{ view }}&state={{ state }}&show=skipped" class="{{ 'on' if show == 'skipped' }}">Skipped</a>
+        <a href="?view={{ view }}&state={{ state }}&show=monitored" class="{{ 'on' if show == 'monitored' }}">Monitored</a>
+        <a href="?view={{ view }}&state={{ state }}&show=unmonitored" class="{{ 'on' if show == 'unmonitored' }}">Unmonitored</a>
         <div class="mh">{{ target }} subtitles</div>
         <a href="{{ base }}&state=" class="{{ 'on' if not state }}">Any</a>
         {% for k, n in state_names.items() %}<a href="{{ base }}&state={{ k }}" class="{{ 'on' if state == k }}"><span class="cdot {{ k }}"></span>{{ n }}</a>{% endfor %}
@@ -55,13 +55,13 @@
 </div>
 <div class="selbar" id="selbar" data-app="{{ app_name }}">
   <b><span id="selcount">0</span> selected</b>
+  <button class="btn sm pri" data-bulk="/api/items/enable">Monitor</button>
+  <button class="btn sm" data-bulk="/api/items/disable">Unmonitor</button>
   <button class="btn sm" data-bulk="/api/items/check">Check all files again</button>
-  <button class="btn sm" data-bulk="/api/items/enable">Include</button>
-  <button class="btn sm" data-bulk="/api/items/disable">Skip</button>
 </div>
 
 {% if not items %}
-<div class="card empty">{% if total %}Nothing matches.{% elif apps[app_name] %}Nothing synced yet. Press <b>Sync Library</b>.{% else %}Connect {{ 'Sonarr' if app_name == 'sonarr' else 'Radarr' }} in <a href="/settings">Settings</a> first.{% endif %}</div>
+<div class="card empty">{% if total %}Nothing matches.{% elif apps[app_name] %}Nothing synced yet. Press <b>Sync Library</b>, then monitor the {{ 'shows' if app_name == 'sonarr' else 'movies' }} you want checked.{% else %}Connect {{ 'Sonarr' if app_name == 'sonarr' else 'Radarr' }} in <a href="/settings">Settings</a> first.{% endif %}</div>
 {% elif view == 'posters' %}
 <div class="posters">
   {% for i in items %}
@@ -70,13 +70,13 @@
       <span class="ph">{{ i.title }}</span>
       {% if i.m.has_poster %}<img src="/poster/{{ app_name }}/{{ i.item_id }}" alt="" loading="lazy">{% endif %}
       <span class="corner {{ i.state or 'none' }}" aria-label="{{ state_names.get(i.state, 'Not checked') }}"></span>
-      {% if not i.enabled %}<span class="unmon">Skipped</span>{% endif %}
+      {% if not i.enabled %}<span class="unmon">Unmonitored</span>{% endif %}
       <input type="checkbox" class="sel pcheck" value="{{ i.item_id }}" aria-label="Select {{ i.title }}" tabindex="-1">
     </div>
     <div class="pbar {{ i.state or 'none' }}" title="{{ i.tip }}">{% for cls, pct in i.bar %}<i class="{{ cls }}" style="width:{{ pct }}%"></i>{% endfor %}</div>
     <div class="pinfo">
-      <span class="{{ 'mon' if i.enabled }}">{{ 'Included' if i.enabled else 'Skipped' }}</span>
-      <span>{% if i.total %}{{ i.good }}/{{ i.total }} good{% else %}{{ 'Not checked' if i.file_count else 'No files' }}{% endif %}</span>
+      <span class="{{ 'mon' if i.enabled }}">{{ 'Monitored' if i.enabled else 'Unmonitored' }}</span>
+      <span>{% if i.enabled and i.total %}{{ i.good }}/{{ i.total }} good{% elif i.enabled %}{{ 'Checking…' if i.file_count else 'No files' }}{% else %}{{ i.file_count }} file{{ 's' if i.file_count != 1 }}{% endif %}</span>
     </div>
   </a>
   {% endfor %}
@@ -84,13 +84,14 @@
 {% else %}
 <div class="card tablewrap">
 <table>
-  <thead><tr><th style="width:28px"><input type="checkbox" id="selall" aria-label="Select all"></th><th>Title</th><th>{{ 'Episodes' if app_name == 'sonarr' else 'File' }}</th><th style="width:140px">Good</th><th>Subtitles</th><th>Last sync</th></tr></thead>
+  <thead><tr><th style="width:28px"><input type="checkbox" id="selall" aria-label="Select all"></th><th style="width:40px"></th><th>Title</th><th>{{ 'Episodes' if app_name == 'sonarr' else 'File' }}</th><th style="width:140px">Good</th><th>Subtitles</th><th>Last sync</th></tr></thead>
   <tbody>
   {% for i in items %}
   <tr class="{{ 'dim' if not i.enabled }}">
     <td><input type="checkbox" class="sel" value="{{ i.item_id }}" aria-label="Select {{ i.title }}"></td>
+    <td>{% if i.enabled %}<button class="bm on" data-post="/api/items/disable" data-body='{"app":"{{ app_name }}","ids":[{{ i.item_id }}]}' title="Monitored: click to stop checking" aria-label="Unmonitor {{ i.title }}"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg></button>{% else %}<button class="bm" data-post="/api/items/enable" data-body='{"app":"{{ app_name }}","ids":[{{ i.item_id }}]}' title="Not monitored: click to check this" aria-label="Monitor {{ i.title }}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg></button>{% endif %}</td>
     <td><span class="cdot {{ i.state }}" title="{{ state_names.get(i.state, '') }}"></span><a href="/item/{{ app_name }}/{{ i.item_id }}" style="color:var(--text);font-weight:600">{{ i.title }}</a>
-      <div class="sub">{{ i.year or '' }}{% if i.m.network %} · {{ i.m.network }}{% endif %}{% if not i.enabled %} · skipped{% endif %}</div></td>
+      <div class="sub">{{ i.year or '' }}{% if i.m.network %} · {{ i.m.network }}{% endif %}{% if not i.enabled %} · unmonitored{% endif %}</div></td>
     <td style="color:#b8bec6">{{ i.file_count }}</td>
     <td><div class="pbar {{ i.state or 'none' }}" title="{{ i.tip }}" style="border-radius:3px">{% for cls, pct in i.bar %}<i class="{{ cls }}" style="width:{{ pct }}%"></i>{% endfor %}</div>
       <div class="sub">{% if i.total %}{{ i.good }}/{{ i.total }}{% endif %}</div></td>

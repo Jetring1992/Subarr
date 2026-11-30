@@ -63,7 +63,7 @@ def ep_label(eps):
 
 class Engine:
     def __init__(self):
-        self.urgent, self.light, self.heavy = queue.Queue(), queue.Queue(), queue.Queue()
+        self.urgent, self.sync, self.light, self.heavy = queue.Queue(), queue.Queue(), queue.Queue(), queue.Queue()
         self.pending = set()
         self.pending_lock = threading.Lock()
         self.current = None
@@ -80,6 +80,7 @@ class Engine:
         threading.Thread(target=self._scheduler, daemon=True, name="subarr-scheduler").start()
 
     URGENT = ("restore", "fix_now", "check_now", "generate_now", "sync_item")
+    SYNC = ("full_scan",)               # talking to Sonarr/Radarr is cheap: not limited by the schedule
     HEAVY = ("generate",)
 
     def enqueue(self, *job):
@@ -87,17 +88,27 @@ class Engine:
             if job in self.pending:
                 return False
             self.pending.add(job)
-        q = self.urgent if job[0] in self.URGENT else self.heavy if job[0] in self.HEAVY else self.light
+        q = (self.urgent if job[0] in self.URGENT else self.sync if job[0] in self.SYNC else
+             self.heavy if job[0] in self.HEAVY else self.light)
         q.put(job)
         return True
 
     def queue_size(self):
-        return self.urgent.qsize() + self.light.qsize() + self.heavy.qsize()
+        return self.urgent.qsize() + self.sync.qsize() + self.light.qsize() + self.heavy.qsize()
+
+    def waiting_for_schedule(self):
+        """Work is queued but the schedule says not now."""
+        t = datetime.now()
+        return (not self.paused and self.urgent.empty() and self.sync.empty() and
+                ((not self.light.empty() and not settings.checks_allowed(t)) or
+                 (self.light.empty() and not self.heavy.empty() and not settings.generation_allowed(t))))
 
     def _next_job(self):
         while True:
-            for q, gate in ((self.urgent, True), (self.light, not self.paused),
-                            (self.heavy, not self.paused and settings.in_quiet_hours(datetime.now().hour))):
+            t = datetime.now()
+            for q, gate in ((self.urgent, True), (self.sync, not self.paused),
+                            (self.light, not self.paused and settings.checks_allowed(t)),
+                            (self.heavy, not self.paused and settings.generation_allowed(t))):
                 if gate:
                     try:
                         return q.get_nowait()
@@ -164,12 +175,12 @@ class Engine:
                     "has_poster": bool(imgs.get("poster")), "has_fanart": bool(imgs.get("fanart"))}
             files = (it.get("statistics") or {}).get("episodeFileCount") if app == "sonarr" else \
                 (1 if it.get("hasFile") else 0)
-            db.x("INSERT INTO items (app, item_id, title, sort_title, year, path, meta, file_count, last_sync) "
-                 "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(app, item_id) DO UPDATE SET title=excluded.title, "
+            db.x("INSERT INTO items (app, item_id, title, sort_title, year, path, meta, file_count, last_sync, enabled) "
+                 "VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(app, item_id) DO UPDATE SET title=excluded.title, "
                  "sort_title=excluded.sort_title, year=excluded.year, path=excluded.path, meta=excluded.meta, "
                  "file_count=excluded.file_count, last_sync=excluded.last_sync",
                  (app, iid, it.get("title"), it.get("sortTitle") or it.get("title"), it.get("year"), it.get("path"),
-                  json.dumps(meta), files or 0, now()))
+                  json.dumps(meta), files or 0, now(), 1 if settings.get("monitor_new") else 0))
         try:
             pathfind.auto_map(app)
         except Exception:  # noqa: BLE001 - a guess that fails must not stop the sync
@@ -242,6 +253,9 @@ class Engine:
                  "green" if st and st <= set(OK_STATES + ("ignored",)) else "none")
         if st == {"unchecked"} or not st:
             state = "none"
+        it = db.q1("SELECT enabled FROM items WHERE app=? AND item_id=?", (app, item_id)) or {}
+        if not it.get("enabled") and not (st & {"fixed", "generated", "gen_queued"}):
+            state = "none"
         db.x("UPDATE items SET summary=?, state=? WHERE app=? AND item_id=?",
              (json.dumps(counts), state, app, item_id))
 
@@ -289,11 +303,13 @@ class Engine:
         return {"info": info, "source": src, "audio": order, "target": target}, None
 
     # ------------------------------------------------------------- the check
-    def job_check(self, app, file_id, manual=False):
+    def job_check(self, app, file_id, manual=False, forced=False):
         f = db.q1("SELECT * FROM files WHERE app=? AND file_id=?", (app, file_id))
         if not f:
             return
         item = db.q1("SELECT * FROM items WHERE app=? AND item_id=?", (app, f["item_id"])) or {}
+        if not item.get("enabled") and not (manual or forced):
+            return  # unmonitored since it was queued
         name = f"{item.get('title', '?')} {f['label'] if app == 'sonarr' else ''}".strip()
         local = settings.map_path(f["path"])
         sig = local_sig(local)
@@ -436,12 +452,16 @@ class Engine:
                file_id)
 
     def job_generate_now(self, app, file_id):
-        self.job_generate(app, file_id)
+        self.job_generate(app, file_id, manual=True)
 
-    def job_generate(self, app, file_id):
+    def job_generate(self, app, file_id, manual=False):
         f = db.q1("SELECT * FROM files WHERE app=? AND file_id=?", (app, file_id))
         if not f or f["status"] != "gen_queued":
             return
+        it = db.q1("SELECT enabled FROM items WHERE app=? AND item_id=?", (app, f["item_id"])) or {}
+        if not it.get("enabled") and not manual:
+            self._set(app, file_id, status="bad" if f["verdict"] else "missing")
+            return self.refresh_item(app, f["item_id"])
         item = db.q1("SELECT * FROM items WHERE app=? AND item_id=?", (app, f["item_id"])) or {}
         name = f"{item.get('title', '?')} {f['label'] if app == 'sonarr' else ''}".strip()
         local = settings.map_path(f["path"])
@@ -495,7 +515,7 @@ class Engine:
 
     # ------------------------------------------------------------- buttons
     def job_check_now(self, app, file_id):
-        self.job_check(app, file_id, manual=False)
+        self.job_check(app, file_id, manual=False, forced=True)
 
     def job_fix_now(self, app, file_id):
         """Fix button: re-check (the file may have changed) and re-time even if auto-fix is off."""

@@ -132,7 +132,7 @@ def drain():
     """Run queued jobs until the queues are empty (the worker thread isn't started in tests)."""
     n = 0
     while engine.queue_size() and n < 200:
-        for q in (engine.urgent, engine.light, engine.heavy):
+        for q in (engine.urgent, engine.sync, engine.light, engine.heavy):
             if not q.empty():
                 job = q.get_nowait()
                 with engine.pending_lock:
@@ -162,6 +162,28 @@ with TestClient(app, base_url="http://localhost") as c:
     check(c.post("/api/settings/test/sonarr", headers=H, json={}).json().get("version") == "4.0.0-test",
           "Sonarr connection test")
     check(c.post("/api/settings", headers={}, json={"dry_run": False}).status_code == 403, "API rejects missing CSRF")
+
+    # ---- monitoring is opt-in: syncing the library checks nothing
+    drain()
+    check(db.q1("SELECT enabled FROM items WHERE item_id=1")["enabled"] == 0 and fstat(1) is None,
+          "new shows start unmonitored; nothing is checked")
+    check("Monitor this" in c.get("/item/sonarr/1").text, "item page offers Monitor this")
+    drain()
+    check(fstat(1) is not None and fstat(1)["status"] == "unchecked", "opening an unmonitored show lists its files, unchecked")
+
+    # ---- schedule: outside the allowed hours, checks wait
+    from datetime import datetime
+    h = datetime.now().hour
+    c.post("/api/settings", headers=H, json={"check_hours": f"{(h + 2) % 24}-{(h + 3) % 24}"})
+    c.post("/api/files/check", headers=H, json={"app": "sonarr", "ids": [101]})   # button: runs anyway
+    drain()
+    check(fstat(1)["status"] != "unchecked", "Check button runs outside the schedule")
+    engine.enqueue("check", "sonarr", 102)                                       # automatic: waits
+    check(engine.waiting_for_schedule(), "automatic check waits for the schedule")
+    check("Waiting for schedule" in c.get("/series").text, "top bar says it's waiting for the schedule")
+    c.post("/api/settings", headers=H, json={"check_hours": "", "check_days": [0, 1, 2, 3, 4, 5, 6]})
+    check(not engine.waiting_for_schedule(), "clearing the schedule lets it run")
+    c.post("/api/items/enable", headers=H, json={"app": "sonarr", "ids": [1]})
 
     # ---- dry run first: report only
     t = time.time()
@@ -226,6 +248,12 @@ with TestClient(app, base_url="http://localhost") as c:
     key = settings.get("api_key")
     r = c.post(f"/api/webhook/sonarr?apikey={key}", json={"eventType": "Download", "series": {"id": 1}})
     check(r.status_code == 200 and engine.queue_size() >= 1, "webhook queues a sync")
+    drain()
+    c.post("/api/items/disable", headers=H, json={"app": "sonarr", "ids": [1]})
+    for p in eps.values():
+        os.utime(p, None)  # files "change": an unmonitored show must not be re-checked
+    engine.sync_files("sonarr", 1)
+    check(engine.queue_size() == 0, "unmonitored show isn't re-checked when files change")
 
 shutil.rmtree(MEDIA, ignore_errors=True)
 shutil.rmtree(CFG, ignore_errors=True)

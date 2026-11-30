@@ -9,8 +9,8 @@
       <div class="hero-top"><h1>{{ item.title }}</h1>
         <div class="hero-actions">
           <button class="btn acc" data-post="/api/items/check" data-body='{"app":"{{ app_name }}","ids":[{{ item.item_id }}]}'>Check all again</button>
-          {% if item.enabled %}<button class="btn" data-post="/api/items/disable" data-body='{"app":"{{ app_name }}","ids":[{{ item.item_id }}]}'>Skip this</button>
-          {% else %}<button class="btn pri" data-post="/api/items/enable" data-body='{"app":"{{ app_name }}","ids":[{{ item.item_id }}]}'>Include this</button>{% endif %}
+          {% if item.enabled %}<button class="btn" data-post="/api/items/disable" data-body='{"app":"{{ app_name }}","ids":[{{ item.item_id }}]}'><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg> Monitored</button>
+          {% else %}<button class="btn pri" data-post="/api/items/enable" data-body='{"app":"{{ app_name }}","ids":[{{ item.item_id }}]}'><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg> Monitor this</button>{% endif %}
         </div>
       </div>
       <div class="chips">{% if item.year %}<span class="chip">{{ item.year }}</span>{% endif %}{% if item.m.network %}<span class="chip">{{ item.m.network }}</span>{% endif %}{% if item.m.original_language %}<span class="chip">Original: {{ item.m.original_language }}</span>{% endif %}<span class="chip b">Checking {{ target }} subtitles</span></div>
@@ -19,6 +19,7 @@
     </div>
   </div>
 </div>
+{% if not item.enabled %}<div class="flash">Not monitored: Subarr doesn't check this {{ 'show' if app_name == 'sonarr' else 'movie' }} on its own. Press <b>Monitor this</b> to check every file now and every new one as it's imported, or use <b>Check</b> on a single file.</div>{% endif %}
 {% for season, files in seasons.items() %}
 <details class="srow" {{ 'open' if loop.first }}>
   <summary><span class="chev"></span><h2>{% if app_name == 'sonarr' %}{{ 'Specials' if season == 0 else 'Season ' ~ season }}{% else %}File{% endif %}</h2>
@@ -58,7 +59,7 @@
   </div>
 </details>
 {% else %}
-<div class="card empty">No files yet. Subarr picks them up on the next sync{% if not item.enabled %} (this {{ 'show' if app_name == 'sonarr' else 'movie' }} is skipped){% endif %}.</div>
+<div class="card empty">No files yet. Subarr picks them up on the next sync{% if not item.enabled %} (this {{ 'show' if app_name == 'sonarr' else 'movie' }} isn't monitored){% endif %}.</div>
 {% endfor %}
 {% if log %}
 <div class="card pad"><h2>History</h2>

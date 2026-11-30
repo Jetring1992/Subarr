@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT UNIQUE, pw_hash TEXT);
 CREATE TABLE IF NOT EXISTS items (
   app TEXT, item_id INTEGER, title TEXT, sort_title TEXT, year INTEGER, path TEXT,
-  meta TEXT, enabled INTEGER DEFAULT 1, file_count INTEGER DEFAULT 0,
+  meta TEXT, enabled INTEGER DEFAULT 0, file_count INTEGER DEFAULT 0,
   summary TEXT DEFAULT '{}', state TEXT DEFAULT 'none', last_sync REAL,
   PRIMARY KEY (app, item_id));
 CREATE TABLE IF NOT EXISTS files (

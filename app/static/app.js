@@ -97,6 +97,7 @@
     $$("input,select,textarea", form).forEach((i) => {
       if (!i.name || i.disabled) return;
       if (i.name === "notify_events") { if (i.checked) data.notify_events.push(i.value); return; }
+      if (i.name === "check_days") { data.check_days = data.check_days || []; if (i.checked) data.check_days.push(+i.value); return; }
       if (i.type === "checkbox") data[i.name] = i.checked;
       else if (i.type === "number") data[i.name] = i.value === "" ? null : Number(i.value);
       else data[i.name] = i.value;
@@ -156,6 +157,7 @@
         mode.textContent = "";
         if (st.busy) { mode.appendChild(el("span", "g", st.current + "…" + (st.queued ? " (" + st.queued + " queued)" : ""))); mode.appendChild(document.createTextNode(" · ")); }
         else if (st.paused) { mode.appendChild(el("span", "y", "Paused")); mode.appendChild(document.createTextNode(" · ")); }
+        else if (st.scheduled) { mode.appendChild(el("span", "y", "Waiting for schedule (" + st.queued + " queued)")); mode.appendChild(document.createTextNode(" · ")); }
         mode.appendChild(st.dry_run ? el("span", "y", "Dry run") : el("span", "g", "Live"));
         if (lastAct !== null && st.activity !== lastAct && refreshable && !document.body.classList.contains("selecting") &&
             !document.querySelector("input:checked.sel, details[open] details[open], details.tbmenu[open]") &&
