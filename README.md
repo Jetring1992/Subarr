@@ -57,7 +57,11 @@ Plex and Jellyfin can be told to refresh right away (Settings → Plex / Jellyfi
 
 ### Unraid
 
-1. Docker → Add Container → Template: paste the URL of [`unraid/subarr.xml`](unraid/subarr.xml).
+1. Unraid's template dropdown only lists templates already on the server, so download it there first. Open the terminal (the `>_` icon top right) and run:
+   ```
+   wget -O /boot/config/plugins/dockerMan/templates-user/my-Subarr.xml https://raw.githubusercontent.com/Jetring1992/Subarr/main/unraid/subarr.xml
+   ```
+   Then Docker → Add Container → Template → pick **Subarr** under *User templates*.
 2. Map `/config` to appdata and your media share **read/write**, at the same path Sonarr/Radarr use (or add a path mapping in Settings).
 3. Open `http://SERVER:6464`, create your login, connect Sonarr/Radarr, then press **Save**.
 4. Optional: add a webhook in Sonarr/Radarr (Settings → Connect → Webhook, On Import + On Upgrade) using the URL shown in Subarr's settings, so new files are checked within seconds.
