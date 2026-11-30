@@ -72,7 +72,13 @@ See [`docker-compose.yml`](docker-compose.yml). It runs with a read-only root fi
 
 ### NVIDIA GPU
 
-Use `ghcr.io/jetring1992/subarr:cuda`. It needs the NVIDIA Container Toolkit (on Unraid, the *Nvidia Driver* plugin). Add `--runtime=nvidia` and `NVIDIA_VISIBLE_DEVICES=all`. This image includes `large-v3-turbo` for generation.
+Install the *Nvidia Driver* plugin first. Then use the GPU template instead of the normal one. It sets the `:cuda` image, `--runtime=nvidia`, `NVIDIA_VISIBLE_DEVICES=all` and `NVIDIA_DRIVER_CAPABILITIES=compute,utility`:
+
+```
+wget -O /boot/config/plugins/dockerMan/templates-user/my-Subarr-GPU.xml https://raw.githubusercontent.com/Jetring1992/Subarr/main/unraid/subarr-cuda.xml
+```
+
+The GPU image includes `large-v3-turbo` for generating. Outside Unraid, use `ghcr.io/jetring1992/subarr:cuda` with the NVIDIA Container Toolkit.
 
 ## How heavy is it?
 
