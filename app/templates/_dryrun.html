@@ -1,0 +1,3 @@
+{% if dry_run and not path.startswith('/settings') %}
+<div class="flash warn">Dry run is on: Subarr checks everything and shows what it would do, but doesn't change any files. Turn it off in <a href="/settings">Settings</a> when you're happy with the results.</div>
+{% endif %}

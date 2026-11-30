@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from . import arr, asr, auth, db, languages, notify, settings
 from .engine import engine
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -305,20 +305,56 @@ def home():
     return RedirectResponse("/series", 303)
 
 
+BAR_GROUP = {"in_sync": "g", "fixed": "g", "generated": "g", "gen_queued": "b",
+             "review": "y", "image_only": "y", "error": "y", "unchecked": "y"}
+STATE_NAMES = {"green": "All good", "red": "Out of sync / missing", "yellow": "Needs a look", "none": "Not checked"}
+
+
 def library(request, app_name, page_title):
-    q = (request.query_params.get("q") or "").strip().lower()
-    state = request.query_params.get("state") or ""
+    qp = request.query_params
+    q = (qp.get("q") or "").strip().lower()
+    state = qp.get("state") or ""
+    show = qp.get("show") or "all"
+    view = qp.get("view") or request.cookies.get("subarr_view") or "posters"
+    view = view if view in ("posters", "table") else "posters"
     items = db.q("SELECT * FROM items WHERE app=? ORDER BY sort_title", (app_name,))
     total = len(items)
-    states = {k: sum(1 for i in items if i["state"] == k) for k in ("green", "red", "yellow", "none")}
+    states = {k: sum(1 for i in items if i["state"] == k) for k in STATE_NAMES}
     if q:
         items = [i for i in items if q in (i["title"] or "").lower()]
     if state in states:
         items = [i for i in items if i["state"] == state]
+    if show == "included":
+        items = [i for i in items if i["enabled"]]
+    elif show == "skipped":
+        items = [i for i in items if not i["enabled"]]
+    # Sonarr-style bar under each poster: share of files in sync / generating / unsure / bad
+    agg = {}
+    for r in db.q("SELECT item_id, status, COUNT(*) n FROM files WHERE app=? AND status!='ignored' "
+                  "GROUP BY item_id, status", (app_name,)):
+        agg.setdefault(r["item_id"], {})[r["status"]] = r["n"]
     for i in items:
         i["s"] = db.jload(i["summary"], {}) or {}
-    return render(request, "library.html", app_name=app_name, page_title=page_title, items=items[:3000],
-                  total=total, q=q, state=state, states=states)
+        i["m"] = db.jload(i["meta"], {}) or {}
+        st = agg.get(i["item_id"], {})
+        tot = sum(st.values())
+        parts = {}
+        for k, n in st.items():
+            parts[BAR_GROUP.get(k, "r")] = parts.get(BAR_GROUP.get(k, "r"), 0) + n
+        i["bar"] = [(c, round(parts[c] * 100 / tot, 1)) for c in ("g", "b", "y", "r") if c in parts] if tot else []
+        i["good"], i["total"] = parts.get("g", 0), tot
+        i["tip"] = f"{parts.get('g', 0)} of {tot} files have good {languages.name(languages.primary())} subtitles" \
+            if tot else "No files checked yet"
+    stats = {k: sum(c for i in db.q("SELECT summary FROM items WHERE app=?", (app_name,))
+                    for kk, c in (db.jload(i["summary"], {}) or {}).items() if kk in sts)
+             for k, sts in (("bad", ("out_of_sync", "bad")), ("missing", ("missing",)),
+                            ("generating", ("gen_queued",)), ("review", ("review", "image_only", "error")))}
+    resp = render(request, "library.html", app_name=app_name, page_title=page_title, items=items[:3000],
+                  total=total, q=q, state=state, show=show, view=view, states=states, stats=stats,
+                  state_names=STATE_NAMES)
+    if qp.get("view"):
+        resp.set_cookie("subarr_view", view, samesite="lax", max_age=365 * 86400)
+    return resp
 
 
 @app.get("/series", response_class=HTMLResponse)

@@ -42,6 +42,25 @@
 
   // ---------------------------------------------------------- buttons with data-post / bulk actions
   document.addEventListener("click", async (e) => {
+    // close an open toolbar menu when clicking elsewhere
+    $$("details.tbmenu[open]").forEach((d) => { if (!d.contains(e.target)) d.open = false; });
+    const sm = e.target.closest("[data-select-mode]");
+    if (sm) {
+      const on = document.body.classList.toggle("selecting");
+      sm.classList.toggle("on", on);
+      if (!on) { $$(".pcheck").forEach((c) => (c.checked = false)); selUpdate(); }
+      return;
+    }
+    if (document.body.classList.contains("selecting")) {
+      const pa = e.target.closest("a.poster");
+      if (pa) {
+        e.preventDefault();
+        const cb = $(".pcheck", pa);
+        if (cb && e.target !== cb) cb.checked = !cb.checked;
+        selUpdate();
+        return;
+      }
+    }
     const b = e.target.closest("[data-post],[data-bulk]");
     if (!b) return;
     e.preventDefault();
@@ -61,11 +80,12 @@
     } catch (err) { toast(err.message, true); } finally { b.disabled = false; }
   });
 
-  const selall = $("#selall"), selbar = $("#selbar");
+  const selbar = $("#selbar");
+  const selall = $("#selall");
   function selUpdate() {
     const n = $$(".sel:checked").length;
     if (selbar) { selbar.classList.toggle("show", n > 0); $("#selcount").textContent = n; }
-    $$(".sel").forEach((c) => c.closest("tr").classList.toggle("sel", c.checked));
+    $$(".sel").forEach((c) => { const tr = c.closest("tr"); if (tr) tr.classList.toggle("sel", c.checked); });
   }
   if (selall) selall.addEventListener("change", () => { $$(".sel").forEach((c) => (c.checked = selall.checked)); selUpdate(); });
   $$(".sel").forEach((c) => c.addEventListener("change", selUpdate));
@@ -137,7 +157,8 @@
         if (st.busy) { mode.appendChild(el("span", "g", st.current + "…" + (st.queued ? " (" + st.queued + " queued)" : ""))); mode.appendChild(document.createTextNode(" · ")); }
         else if (st.paused) { mode.appendChild(el("span", "y", "Paused")); mode.appendChild(document.createTextNode(" · ")); }
         mode.appendChild(st.dry_run ? el("span", "y", "Dry run") : el("span", "g", "Live"));
-        if (lastAct !== null && st.activity !== lastAct && refreshable && !document.querySelector("input:checked.sel, details[open] details[open]") &&
+        if (lastAct !== null && st.activity !== lastAct && refreshable && !document.body.classList.contains("selecting") &&
+            !document.querySelector("input:checked.sel, details[open] details[open], details.tbmenu[open]") &&
             !(document.activeElement && document.activeElement.matches("input,select,textarea"))) {
           const html = await (await fetch(location.href, { credentials: "same-origin" })).text();
           const fresh = new DOMParser().parseFromString(html, "text/html").querySelector("main.main");
