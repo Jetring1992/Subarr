@@ -1,0 +1,67 @@
+{% extends "base.html" %}{% from "_macros.html" import badge, summary %}
+{% block title %}{{ item.title }}{% endblock %}
+{% block content %}
+<div class="hero">
+  {% if item.m.has_fanart %}<div class="hero-bg" style="background-image:url('/fanart/{{ app_name }}/{{ item.item_id }}')"></div>{% endif %}
+  <div class="hero-in">
+    <img class="hero-poster" src="/poster/{{ app_name }}/{{ item.item_id }}" alt="">
+    <div class="hero-main">
+      <div class="hero-top"><h1>{{ item.title }}</h1>
+        <div class="hero-actions">
+          <button class="btn acc" data-post="/api/items/check" data-body='{"app":"{{ app_name }}","ids":[{{ item.item_id }}]}'>Check all again</button>
+          {% if item.enabled %}<button class="btn" data-post="/api/items/disable" data-body='{"app":"{{ app_name }}","ids":[{{ item.item_id }}]}'>Skip this</button>
+          {% else %}<button class="btn pri" data-post="/api/items/enable" data-body='{"app":"{{ app_name }}","ids":[{{ item.item_id }}]}'>Include this</button>{% endif %}
+        </div>
+      </div>
+      <div class="chips">{% if item.year %}<span class="chip">{{ item.year }}</span>{% endif %}{% if item.m.network %}<span class="chip">{{ item.m.network }}</span>{% endif %}{% if item.m.original_language %}<span class="chip">Original: {{ item.m.original_language }}</span>{% endif %}<span class="chip b">Checking {{ target }} subtitles</span></div>
+      <div>{{ summary(s) }}</div>
+      {% if item.m.overview %}<p class="hero-overview">{{ item.m.overview }}</p>{% endif %}
+    </div>
+  </div>
+</div>
+{% for season, files in seasons.items() %}
+<details class="srow" {{ 'open' if loop.first }}>
+  <summary><span class="chev"></span><h2>{% if app_name == 'sonarr' %}{{ 'Specials' if season == 0 else 'Season ' ~ season }}{% else %}File{% endif %}</h2>
+    <span class="sub">{{ files|length }} file{{ 's' if files|length != 1 }}</span></summary>
+  <div class="tablewrap">
+  <table>
+    <thead><tr>{% if app_name == 'sonarr' %}<th>Episode</th>{% endif %}<th>Status</th><th>What Subarr found</th><th></th></tr></thead>
+    <tbody>
+    {% for f in files %}
+    <tr>
+      {% if app_name == 'sonarr' %}<td class="mono">{{ f.label }}</td>{% endif %}
+      <td>{{ badge(f.status) }}{% if f.last_check %}<div class="sub">{{ f.last_check|ago }}</div>{% endif %}</td>
+      <td style="max-width:640px">
+        <div>{{ f.detail or '' }}</div>
+        {% if f.src.kind == 'sidecar' %}<div class="sub">File: {{ f.src.path|basename }}</div>
+        {% elif f.src.kind == 'embedded' %}<div class="sub">Embedded track {{ f.src.n + 1 }}{% if f.src.title %} “{{ f.src.title }}”{% endif %} ({{ f.src.codec }})</div>{% endif %}
+        {% if f.src.written %}<div class="sub">Wrote: {{ f.src.written|basename }}</div>{% endif %}
+        {% if f.v.windows %}
+        <details><summary class="sub">Spots checked ({{ f.v.windows|selectattr('status','equalto','ok')|list|length }} of {{ f.v.windows|length }} usable, {{ f.v.mode }} mode)</summary>
+          <table class="mini"><tbody>
+          {% for w in f.v.windows %}<tr><td class="mono">{{ w.t|mmss }}</td><td>{% if w.status == 'ok' %}<span class="g">{{ '%+.2f'|format(w.offset) }}s</span>{% elif w.status == 'nomatch' %}<span class="r">no match</span>{% else %}<span class="sub" style="display:inline">skipped</span>{% endif %}</td><td class="sub">{{ w.note }}{% if w.probe %} · locating the jump{% endif %}{% if w.try and w.try > 1 %} · retry {{ w.try - 1 }}{% endif %}</td></tr>{% endfor %}
+          </tbody></table>
+        </details>{% endif %}
+      </td>
+      <td style="white-space:nowrap;text-align:right">
+        {% set ids = '{"app":"' ~ app_name ~ '","ids":[' ~ f.file_id ~ ']}' %}
+        <button class="btn sm" data-post="/api/files/check" data-body='{{ ids }}'>Check</button>
+        {% if f.status == 'out_of_sync' %}<button class="btn sm pri" data-post="/api/files/fix" data-body='{{ ids }}'>Fix</button>{% endif %}
+        {% if f.status in ('bad','missing','image_only','review','out_of_sync','in_sync') %}<button class="btn sm" data-post="/api/files/generate" data-body='{{ ids }}' data-confirm="Generate a new subtitle with Whisper? On a CPU this can take a while.">Generate</button>{% endif %}
+        {% if f.change %}<button class="btn sm danger" data-post="/api/changes/{{ f.change.id }}/restore" data-confirm="Put the original subtitle back?">Restore original</button>{% endif %}
+        {% if f.status not in ('ignored',) %}<button class="btn sm" data-post="/api/files/ignore" data-body='{{ ids }}' title="Leave this file alone">Ignore</button>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</details>
+{% else %}
+<div class="card empty">No files yet. Subarr picks them up on the next sync{% if not item.enabled %} (this {{ 'show' if app_name == 'sonarr' else 'movie' }} is skipped){% endif %}.</div>
+{% endfor %}
+{% if log %}
+<div class="card pad"><h2>History</h2>
+{% for r in log %}<div class="log"><span class="dot k-{{ r.kind }}"></span><div><b>{{ r.title }}</b> <span class="sub" style="display:inline">{{ r.ts|dt }}</span><div class="sub">{{ r.message }}</div></div></div>{% endfor %}
+</div>{% endif %}
+{% endblock %}

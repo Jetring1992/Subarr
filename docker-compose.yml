@@ -1,0 +1,37 @@
+services:
+  subarr:
+    image: ghcr.io/jetring1992/subarr:latest     # or :cuda for an NVIDIA GPU (see below)
+    # build: .
+    container_name: Subarr
+    restart: unless-stopped
+    ports:
+      - "6464:6464"       # keep this on your LAN / VPN only
+    environment:
+      - TZ=America/New_York
+      - PUID=99           # Unraid default: nobody
+      - PGID=100          # Unraid default: users
+      # Optional: set secrets here instead of in the web UI (or use *_FILE for Docker secrets)
+      # - SONARR_URL=http://sonarr:8989
+      # - SONARR_API_KEY=xxxxxxxx
+      # - RADARR_URL=http://radarr:7878
+      # - RADARR_API_KEY=xxxxxxxx
+    volumes:
+      - /mnt/user/appdata/subarr:/config
+      # Media, mounted at the SAME path Sonarr/Radarr use (so no path mappings are needed).
+      # Read/write so Subarr can write subtitles. Use :ro for check-only (dry run).
+      - /mnt/user/Media:/media
+    read_only: true
+    tmpfs:
+      - /tmp:size=2g      # audio is decoded here while generating (about 115 MB per hour of video)
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:              # only needed to chown /config and drop to PUID/PGID at start
+      - CHOWN
+      - SETUID
+      - SETGID
+    # NVIDIA GPU: use the :cuda image and uncomment
+    # runtime: nvidia
+    # environment:
+    #   - NVIDIA_VISIBLE_DEVICES=all

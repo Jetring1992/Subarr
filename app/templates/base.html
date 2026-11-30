@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Subarr{% endblock %} · Subarr</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css?v={{ version }}">
+</head>
+<body>
+<header class="topbar">
+  <button type="button" class="hamb" id="menu-btn" aria-label="Menu" aria-controls="side" aria-expanded="false">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+  </button>
+  <a class="brand" href="/"><img src="/static/logo.svg" alt=""> Subarr</a>
+  <span class="topmode" data-busy="{{ 1 if busy else 0 }}">{% if busy %}<span class="g">{{ current }}…{% if queued %} ({{ queued }} queued){% endif %}</span> · {% elif paused %}<span class="y">Paused</span> · {% endif %}{% if dry_run %}<span class="y">Dry run</span>{% else %}<span class="g">Live</span>{% endif %}</span>
+</header>
+<div class="scrim" id="scrim" hidden></div>
+<div class="layout">
+  <nav class="side" id="side" aria-label="Main">
+    <div class="nav">
+      <a href="/series" class="{{ 'on' if path.startswith('/series') or path.startswith('/item/sonarr') }}">Series <span class="pill n">{{ counts.series }}</span></a>
+      <a href="/movies" class="{{ 'on' if path.startswith('/movies') or path.startswith('/item/radarr') }}">Movies <span class="pill n">{{ counts.movies }}</span></a>
+      <a href="/queue?tab=out_of_sync" class="{{ 'on' if path.startswith('/queue') }}">Out of sync {% if counts.tab_out_of_sync %}<span class="pill o">{{ counts.tab_out_of_sync }}</span>{% endif %}</a>
+      <a href="/queue?tab=missing" class="sub">Missing {% if counts.tab_missing %}<span class="pill o">{{ counts.tab_missing }}</span>{% endif %}</a>
+      <a href="/queue?tab=review" class="sub">Needs review {% if counts.tab_review %}<span class="pill v">{{ counts.tab_review }}</span>{% endif %}</a>
+      <a href="/queue?tab=generating" class="sub">Generating {% if counts.tab_generating %}<span class="pill b">{{ counts.tab_generating }}</span>{% endif %}</a>
+      <a href="/queue?tab=fixed" class="sub">Fixed {% if counts.tab_fixed %}<span class="pill n">{{ counts.tab_fixed }}</span>{% endif %}</a>
+      <a href="/activity" class="{{ 'on' if path.startswith('/activity') }}">Activity</a>
+      <a href="/settings" class="{{ 'on' if path.startswith('/settings') }}">Settings</a>
+    </div>
+    <div class="sidebox">
+      <div><span>Sonarr</span>{% if apps.sonarr %}<span class="g">● Connected</span>{% else %}<a href="/settings">Set up</a>{% endif %}</div>
+      <div><span>Radarr</span>{% if apps.radarr %}<span class="g">● Connected</span>{% else %}<a href="/settings">Set up</a>{% endif %}</div>
+      <div><span>Language</span><span>{{ target }}</span></div>
+      <div><span>Next scan</span><span>{{ next_scan|ago if next_scan else 'soon' }}</span></div>
+      <div><span>Worker</span>{% if paused %}<button class="btn sm" data-post="/api/pause" data-body='{"paused": false}'>Resume</button>{% else %}<button class="btn sm" data-post="/api/pause" data-body='{"paused": true}'>Pause</button>{% endif %}</div>
+      {% if auth_method == 'forms' and user not in ('local', 'external', 'api') %}
+      <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sm" style="width:100%;justify-content:center">Log out</button></form>
+      {% endif %}
+      <div><span>v{{ version }}</span></div>
+    </div>
+  </nav>
+  <main class="main">
+    {% if dry_run and not path.startswith('/settings') %}
+    <div class="flash warn">Dry run is on: Subarr checks everything and shows what it would do, but doesn't change any files. Turn it off in <a href="/settings">Settings</a> when you're happy with the results.</div>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</div>
+<script src="/static/app.js?v={{ version }}"></script>
+</body>
+</html>

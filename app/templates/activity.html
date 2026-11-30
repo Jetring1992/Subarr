@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Activity{% endblock %}
+{% block content %}
+<div class="bar"><h1>Activity</h1></div>
+<div class="card pad">
+{% for r in rows %}
+<div class="log"><span class="dot k-{{ r.kind }}"></span><div><b>{{ r.title }}</b> <span class="sub" style="display:inline">{{ r.ts|dt }}</span>
+{% if r.item_title %}<div class="sub"><a href="/item/{{ r.app }}/{{ r.item_id }}">{{ r.item_title }}</a></div>{% endif %}
+<div class="sub">{{ r.message }}</div></div></div>
+{% else %}<div class="empty">Nothing yet.</div>{% endfor %}
+</div>
+{% endblock %}

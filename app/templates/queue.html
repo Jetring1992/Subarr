@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% from "_macros.html" import badge %}
+{% block title %}{{ TABS[tab][0] }}{% endblock %}
+{% block content %}
+<div class="bar"><h1>{{ TABS[tab][0] }}</h1></div>
+<div class="tabs">{% for k, v in TABS.items() %}<a href="?tab={{ k }}" class="{{ 'on' if k == tab }}">{{ v[0] }} {{ counts['tab_' ~ k] }}</a>{% endfor %}</div>
+{% if not rows %}<div class="card empty">Nothing here.</div>{% else %}
+<div class="card tablewrap"><table>
+<thead><tr><th>Title</th><th>Status</th><th>Details</th><th>Updated</th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr><td><a href="/item/{{ r.app }}/{{ r.item_id }}">{{ r.title }}</a>{% if r.app == 'sonarr' %} <span class="mono">{{ r.label }}</span>{% endif %}</td>
+<td>{{ badge(r.status) }}</td><td style="max-width:600px">{{ r.detail or '' }}</td><td class="sub">{{ r.updated_at|ago }}</td></tr>
+{% endfor %}
+</tbody></table></div>{% endif %}
+{% endblock %}

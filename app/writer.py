@@ -1,0 +1,124 @@
+"""Writing subtitles next to videos, with every replaced file kept for undo.
+
+Originals go to a hidden `.subarr-backup` folder next to the video (a rename on the same disk, nothing copied),
+and are deleted after the backup period. Restore puts them back exactly.
+"""
+import json
+import logging
+import os
+import shutil
+import time
+
+from . import db, languages, media, settings
+
+log = logging.getLogger("subarr.writer")
+BACKUP_DIR = ".subarr-backup"
+
+
+def target_path(video, lang, ext, tag=None):
+    stem = os.path.splitext(video)[0]
+    tag = (settings.get("output_tag") or "").strip() if tag is None else tag
+    parts = [stem, languages.file_code(lang)] + ([tag] if tag else []) + [ext]
+    return ".".join(parts)
+
+
+def writable(path):
+    d = os.path.dirname(path) or "."
+    return os.path.isdir(d) and os.access(d, os.W_OK)
+
+
+def backup(path):
+    """Move a file into the backup folder next to it. Returns the backup path."""
+    folder = os.path.join(os.path.dirname(path), BACKUP_DIR)
+    os.makedirs(folder, exist_ok=True)
+    dest = os.path.join(folder, f"{time.strftime('%Y%m%d-%H%M%S')}.{os.path.basename(path)}")
+    os.replace(path, dest)
+    return dest
+
+
+def write_text(path, text):
+    tmp = path + ".subarr-tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def save(app, item_id, file_id, kind, path, text, replace=(), extra=None):
+    """Write `text` to `path`. Files in `replace` (and an existing file at `path`) are backed up first.
+
+    Returns the change id."""
+    moved = []
+    for p in dict.fromkeys(list(replace) + [path]):
+        if p and os.path.isfile(p):
+            moved.append([p, backup(p)])
+    try:
+        write_text(path, text)
+    except OSError:
+        for orig, bak in moved:  # put things back the way they were
+            os.replace(bak, orig)
+        raise
+    return db.x("INSERT INTO changes (ts, app, item_id, file_id, kind, path, backup_path, extra) VALUES (?,?,?,?,?,?,?,?)",
+                (time.time(), app, item_id, file_id, kind, path, None,
+                 json.dumps({**(extra or {}), "moved": moved})))
+
+
+def remove_embedded(app, item_id, file_id, video, sub_n):
+    """Remux the video without one subtitle track. Original kept in the backup folder."""
+    st = os.stat(video)
+    if st.st_nlink > 1:
+        raise RuntimeError("the file is hardlinked (probably still seeding), so it wasn't rewritten")
+    before = media.probe(video)
+    tmp = os.path.join(os.path.dirname(video), "." + os.path.basename(video) + ".subarr-tmp" +
+                       os.path.splitext(video)[1])
+    try:
+        media.remove_sub_track(video, sub_n, tmp)
+        after = media.probe(tmp)
+        if not after or len(after["audio"]) != len(before["audio"]) or len(after["subs"]) != len(before["subs"]) - 1 \
+                or abs(after["duration"] - before["duration"]) > 1.5:
+            raise RuntimeError("the remuxed file didn't check out (tracks or length changed)")
+        bak = backup(video)
+        os.replace(tmp, video)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return db.x("INSERT INTO changes (ts, app, item_id, file_id, kind, path, backup_path, extra) VALUES (?,?,?,?,?,?,?,?)",
+                (time.time(), app, item_id, file_id, "remove_embedded", video, bak,
+                 json.dumps({"moved": [[video, bak]], "track": sub_n})))
+
+
+def restore(change_id):
+    """Undo a change: remove what Subarr wrote and put the originals back."""
+    ch = db.q1("SELECT * FROM changes WHERE id=?", (change_id,))
+    if not ch or ch["status"] != "active":
+        raise RuntimeError("nothing to restore")
+    extra = db.jload(ch["extra"], {}) or {}
+    moved = extra.get("moved") or []
+    missing = [bak for _, bak in moved if not os.path.isfile(bak)]
+    if missing:
+        raise RuntimeError("the kept original is gone (backup period over?)")
+    if ch["kind"] != "remove_embedded" and ch["path"] and os.path.isfile(ch["path"]):
+        if ch["path"] not in [o for o, _ in moved]:
+            os.remove(ch["path"])
+    for orig, bak in moved:
+        os.replace(bak, orig)
+    db.x("UPDATE changes SET status='restored' WHERE id=?", (change_id,))
+    return ch
+
+
+def cleanup(days):
+    """Delete originals older than the backup period."""
+    cutoff = time.time() - days * 86400
+    n = 0
+    for ch in db.q("SELECT * FROM changes WHERE status='active' AND ts<?", (cutoff,)):
+        for _, bak in (db.jload(ch["extra"], {}) or {}).get("moved") or []:
+            try:
+                if os.path.isfile(bak):
+                    os.remove(bak)
+                    n += 1
+                folder = os.path.dirname(bak)
+                if os.path.isdir(folder) and not os.listdir(folder):
+                    shutil.rmtree(folder, ignore_errors=True)
+            except OSError as e:
+                log.warning("couldn't remove %s: %s", bak, e)
+        db.x("UPDATE changes SET status='expired' WHERE id=?", (ch["id"],))
+    return n

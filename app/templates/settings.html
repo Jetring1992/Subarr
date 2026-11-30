@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% macro tog(key, label, help='') -%}
+<div class="row"><label class="toggle"><input type="checkbox" name="{{ key }}" {{ 'checked' if s[key] }} {{ 'disabled' if s[key ~ '_from_env'] }}><span></span></label>
+<div class="t"><b>{{ label }}</b>{% if help %}<small>{{ help }}</small>{% endif %}</div></div>
+{%- endmacro %}
+{% macro inp(key, label, type='text', help='', ph='') -%}
+<label class="field">{{ label }}<input class="input" type="{{ type }}" name="{{ key }}" value="{{ s[key] if s[key] is not none }}" placeholder="{{ ph }}" {{ 'step=any' if type == 'number' }} {{ 'disabled title="Set by environment variable"' if s[key ~ '_from_env'] }}>{% if help %}<small>{{ help }}</small>{% endif %}</label>
+{%- endmacro %}
+{% block content %}
+<div class="bar"><h1>Settings</h1><div class="right"><button class="btn pri" id="save-settings">Save</button></div></div>
+{% if welcome %}<div class="flash">Welcome! Connect Sonarr and/or Radarr below, then press Save. Subarr starts in dry-run mode: it checks your library and shows what it would do without changing anything.</div>{% endif %}
+<form id="settings" class="grid2">
+
+<div class="card pad"><h2>Sonarr</h2>
+  {{ inp('sonarr_url', 'URL', ph='http://sonarr:8989') }}
+  {{ inp('sonarr_api_key', 'API key', 'password') }}
+  <button type="button" class="btn sm" data-test="sonarr">Test</button>
+  <h2 style="margin-top:18px">Radarr</h2>
+  {{ inp('radarr_url', 'URL', ph='http://radarr:7878') }}
+  {{ inp('radarr_api_key', 'API key', 'password') }}
+  <button type="button" class="btn sm" data-test="radarr">Test</button>
+  <label class="field" style="margin-top:12px">Path mappings (one per line: path in Sonarr=path in Subarr)
+    <textarea class="input" name="path_mappings" placeholder="/tv=/media/tv">{{ s.path_mappings }}</textarea></label>
+</div>
+
+<div class="card pad"><h2>What to do</h2>
+  <label class="field">Subtitle language
+    <select class="input" name="subtitle_language">{% for c, n in lang_choices() %}<option value="{{ c }}" {{ 'selected' if s.subtitle_language == c }}>{{ n }}</option>{% endfor %}</select></label>
+  {{ tog('dry_run', 'Dry run', 'Check and report only. Nothing is written until you turn this off.') }}
+  {{ tog('auto_fix', 'Re-time out-of-sync subtitles automatically', 'Shifts, stretches or splits the timing, then re-checks it at new spots before saving.') }}
+  {{ tog('auto_generate_bad', "Generate a new subtitle when one can't be fixed", 'Wrong episode, wrong language, or a timing mess. The old one is kept in the backup folder.') }}
+  {{ tog('auto_generate_missing', 'Generate subtitles for files that have none', 'Uses the full Whisper model on the whole file. Slow on a CPU: consider quiet hours.') }}
+  {{ tog('assume_untagged_sidecar', 'Treat subtitle files with no language in the name as your language') }}
+  {{ tog('check_forced', 'Also check forced subtitles', 'Forced tracks only cover signs and foreign lines, so there is usually too little to check.') }}
+  {{ tog('remove_bad_embedded', 'Remove out-of-sync embedded tracks', 'After writing a fixed subtitle file, remux the video without the bad embedded track (no re-encode, original kept as a backup). Skipped for files still seeding.') }}
+  {{ inp('output_tag', 'Extra name for files Subarr writes (optional)', help='e.g. "subarr" gives Show.en.subarr.srt. Leave empty for Show.en.srt, which every player understands.') }}
+  {{ inp('scan_interval_min', 'Library scan every (minutes)', 'number') }}
+  {{ inp('backup_days', 'Keep originals for (days)', 'number') }}
+  <p class="sub">{% if media_writable %}<span class="g">Media is writable:</span> fixing and generating will work.{% else %}<span class="r">Media looks read-only:</span> checking works, but fixing and generating need the media folder mounted read/write.{% endif %}</p>
+</div>
+
+<div class="card pad"><h2>Whisper</h2>
+  <p class="sub">{% if not whisper_ok %}<span class="r">Whisper isn't installed in this image.</span>{% elif cuda %}<span class="g">NVIDIA GPU found.</span>{% else %}No GPU found: running on the CPU.{% endif %}</p>
+  <label class="field">Device
+    <select class="input" name="whisper_device" {{ 'disabled' if s.whisper_device_from_env }}>{% for d in ('auto','cpu','cuda') %}<option {{ 'selected' if s.whisper_device == d }}>{{ d }}</option>{% endfor %}</select></label>
+  <label class="field">Model for sync checks <small>small is the sweet spot; base is faster but matches fewer words.</small>
+    <select class="input" name="check_model">{% for m in models %}<option {{ 'selected' if s.check_model == m }}>{{ m }}</option>{% endfor %}</select></label>
+  <label class="field">Model for generating subtitles <small>large-v3-turbo is the best quality; on a CPU it's roughly 3× slower than small.</small>
+    <select class="input" name="generate_model">{% for m in models %}<option {{ 'selected' if s.generate_model == m }}>{{ m }}</option>{% endfor %}</select></label>
+  {{ inp('cpu_threads', 'CPU threads (0 = automatic)', 'number', 'Lower this to leave cores free for Plex.') }}
+  {{ inp('quiet_hours', 'Only generate between (hours, 24h)', help='e.g. 1-7 runs full generations from 1am to 7am. Sync checks always run. Empty = any time.', ph='1-7') }}
+  {{ inp('max_line_chars', 'Characters per subtitle line', 'number') }}
+</div>
+
+<div class="card pad"><h2>Sync check (advanced)</h2>
+  {{ inp('check_clips', 'Spots to check per file', 'number') }}
+  {{ inp('min_clips', 'Minimum usable spots for a verdict', 'number', 'Fewer than this and the file goes to Needs review.') }}
+  {{ inp('clip_seconds', 'Clip length (seconds)', 'number') }}
+  {{ inp('sync_tolerance', 'In-sync tolerance (seconds)', 'number', 'Gaps smaller than this count as in sync. 0.35 is hard to notice.') }}
+  {{ inp('skip_edges_sec', 'Skip the first/last (seconds)', 'number', 'Openings and end credits.') }}
+</div>
+
+<div class="card pad"><h2>Connect Sonarr/Radarr webhooks</h2>
+  <p class="sub">In Sonarr/Radarr: Settings → Connect → + → Webhook. Tick <b>On Import</b> and <b>On Upgrade</b>. New files are then checked within seconds.</p>
+  <label class="field">Sonarr webhook URL<input class="input mono" readonly value="{{ base_url }}/api/webhook/sonarr?apikey={{ s.api_key }}"></label>
+  <label class="field">Radarr webhook URL<input class="input mono" readonly value="{{ base_url }}/api/webhook/radarr?apikey={{ s.api_key }}"></label>
+  <button type="button" class="btn sm" id="regen-key">New API key</button>
+</div>
+
+<div class="card pad"><h2>Plex / Jellyfin (optional)</h2>
+  <p class="sub">So new subtitles show up right away instead of at the next library scan.</p>
+  {{ inp('plex_url', 'Plex URL', ph='http://plex:32400') }}
+  {{ inp('plex_token', 'Plex token', 'password') }}
+  {{ inp('jellyfin_url', 'Jellyfin URL', ph='http://jellyfin:8096') }}
+  {{ inp('jellyfin_api_key', 'Jellyfin API key', 'password') }}
+  <label class="field">Media server path mappings (path in Sonarr=path in Plex/Jellyfin)
+    <textarea class="input" name="plex_path_mappings" placeholder="/tv=/data/tv">{{ s.plex_path_mappings }}</textarea></label>
+</div>
+
+<div class="card pad"><h2>Notifications</h2>
+  <label class="field">Apprise URLs (one per line) <small>Discord, Pushover, ntfy, Telegram, email…</small>
+    <textarea class="input" name="notify_urls">{{ s.notify_urls }}</textarea></label>
+  {% for k, label in events.items() if k != 'digest' %}
+  <div class="row"><label class="toggle"><input type="checkbox" name="notify_events" value="{{ k }}" {{ 'checked' if k in s.notify_events }}><span></span></label><div class="t">{{ label }}</div></div>
+  {% endfor %}
+  <button type="button" class="btn sm" id="test-notify">Send test</button>
+</div>
+
+<div class="card pad"><h2>Security</h2>
+  <label class="field">Authentication
+    <select class="input" name="auth_method">{% for v, n in (('forms','Forms (login page)'),('basic','Basic (browser popup)'),('external','External (reverse proxy handles it)')) %}<option value="{{ v }}" {{ 'selected' if s.auth_method == v }}>{{ n }}</option>{% endfor %}</select></label>
+  <label class="field">Authentication required
+    <select class="input" name="auth_required">{% for v, n in (('enabled','Enabled'),('disabled_for_local','Disabled for local addresses')) %}<option value="{{ v }}" {{ 'selected' if s.auth_required == v }}>{{ n }}</option>{% endfor %}</select></label>
+  <h2 style="margin-top:14px">Change login</h2>
+  <label class="field">Username<input class="input" id="cred-user" value="{{ username }}" autocomplete="username"></label>
+  <label class="field">New password<input class="input" id="cred-pass" type="password" autocomplete="new-password"></label>
+  <button type="button" class="btn sm" id="save-cred">Change login</button>
+</div>
+
+<div class="card pad"><h2>Diagnostics</h2>
+  <p class="sub">Checks ffmpeg, Whisper (loads the model once), GPU, and whether Subarr can see your media.</p>
+  <button type="button" class="btn sm" id="run-diag">Run checks</button>
+  <div id="diag"></div>
+</div>
+</form>
+{% endblock %}

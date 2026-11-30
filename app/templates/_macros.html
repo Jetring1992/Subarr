@@ -1,0 +1,9 @@
+{% macro badge(status) -%}
+{%- set st = STATUS.get(status, (status, 'off')) -%}
+<span class="badge b-{{ st[1] }}">{{ st[0] }}</span>
+{%- endmacro %}
+{% macro summary(s) -%}
+{%- for k in ['in_sync','fixed','generated','out_of_sync','bad','missing','gen_queued','review','image_only','error','unchecked'] if s.get(k) -%}
+<span class="badge b-{{ STATUS[k][1] }}" title="{{ STATUS[k][0] }}">{{ s[k] }} {{ STATUS[k][0]|lower }}</span>
+{% endfor -%}
+{%- endmacro %}

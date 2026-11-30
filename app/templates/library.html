@@ -1,0 +1,43 @@
+{% extends "base.html" %}{% from "_macros.html" import summary %}
+{% block title %}{{ page_title }}{% endblock %}
+{% block content %}
+<div class="bar">
+  <h1>{{ page_title }}</h1>
+  <div class="right">
+    <form class="search" method="get"><input name="q" value="{{ q }}" placeholder="Search" aria-label="Search">{% if state %}<input type="hidden" name="state" value="{{ state }}">{% endif %}</form>
+    <button class="btn acc" data-post="/api/scan">Sync library</button>
+  </div>
+</div>
+<div class="legend">
+  <a href="?" class="{{ 'on' if not state }}">All {{ total }}</a>
+  <a href="?state=green" class="{{ 'on' if state == 'green' }}"><span class="cdot green"></span>All good {{ states.green }}</a>
+  <a href="?state=red" class="{{ 'on' if state == 'red' }}"><span class="cdot red"></span>Out of sync / missing {{ states.red }}</a>
+  <a href="?state=yellow" class="{{ 'on' if state == 'yellow' }}"><span class="cdot yellow"></span>Needs a look {{ states.yellow }}</a>
+  <a href="?state=none" class="{{ 'on' if state == 'none' }}"><span class="cdot"></span>Not checked {{ states.none }}</a>
+</div>
+<div class="selbar" id="selbar" data-app="{{ app_name }}">
+  <b><span id="selcount">0</span> selected</b>
+  <button class="btn sm" data-bulk="/api/items/check">Check again</button>
+  <button class="btn sm" data-bulk="/api/items/enable">Include</button>
+  <button class="btn sm" data-bulk="/api/items/disable">Skip</button>
+</div>
+{% if not items %}
+<div class="card empty">{% if total %}Nothing matches.{% elif apps[app_name] %}Nothing synced yet. Press <b>Sync library</b>.{% else %}Connect {{ 'Sonarr' if app_name == 'sonarr' else 'Radarr' }} in <a href="/settings">Settings</a> first.{% endif %}</div>
+{% else %}
+<div class="card tablewrap">
+<table>
+  <thead><tr><th style="width:36px"><input type="checkbox" id="selall" aria-label="Select all"></th><th>Title</th><th>{{ 'Episodes' if app_name == 'sonarr' else 'File' }}</th><th>Subtitles</th></tr></thead>
+  <tbody>
+  {% for i in items %}
+  <tr class="{{ 'dim' if not i.enabled }}">
+    <td><input type="checkbox" class="sel" value="{{ i.item_id }}" aria-label="Select {{ i.title }}"></td>
+    <td><span class="cdot {{ i.state }}"></span><a href="/item/{{ app_name }}/{{ i.item_id }}">{{ i.title }}</a>{% if i.year %} <span class="sub" style="display:inline">({{ i.year }})</span>{% endif %}{% if not i.enabled %} <span class="lb">skipped</span>{% endif %}</td>
+    <td>{{ i.file_count }}</td>
+    <td>{{ summary(i.s) }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}

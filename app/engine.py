@@ -1,0 +1,518 @@
+"""The worker: syncs the library from Sonarr/Radarr, checks subtitles, re-times or generates them.
+
+One job runs at a time. Urgent jobs (buttons) go first, then checks, then full generations (which can be
+limited to quiet hours).
+"""
+import hashlib
+import json
+import logging
+import os
+import queue
+import threading
+import time
+from datetime import datetime
+
+from . import arr, asr, db, generate, languages, media, notify, plex, settings, subs, sync, writer
+
+log = logging.getLogger("subarr.engine")
+DAY = 86400
+
+OK_STATES = ("in_sync", "fixed", "generated")
+BAD_STATES = ("out_of_sync", "bad", "missing")
+UNSURE_STATES = ("review", "image_only", "error")
+
+
+def now():
+    return time.time()
+
+
+def cfg(model=None):
+    return sync.Config(clips=int(settings.get("check_clips") or 5), min_clips=int(settings.get("min_clips") or 3),
+                       clip_seconds=int(settings.get("clip_seconds") or 30),
+                       tolerance=float(settings.get("sync_tolerance") or 0.35),
+                       skip_edges=int(settings.get("skip_edges_sec") or 120),
+                       model=model or settings.get("check_model") or "small")
+
+
+def local_sig(path):
+    """Changes when the video or any subtitle next to it changes (e.g. Bazarr downloaded a new one)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    parts = [f"{st.st_size}:{int(st.st_mtime)}"]
+    for s in sorted(media.sidecars(path), key=lambda x: x["path"]):
+        try:
+            ss = os.stat(s["path"])
+            parts.append(f"{os.path.basename(s['path'])}:{ss.st_size}:{int(ss.st_mtime)}")
+        except OSError:
+            pass
+    return hashlib.sha1("|".join(parts).encode()).hexdigest()[:16]
+
+
+def ep_label(eps):
+    eps = sorted(eps, key=lambda e: (e.get("seasonNumber", 0), e.get("episodeNumber", 0)))
+    if not eps:
+        return "?"
+    s, a = eps[0].get("seasonNumber", 0), eps[0].get("episodeNumber", 0)
+    lab = f"S{s:02d}E{a:02d}"
+    if len(eps) > 1:
+        lab += f"-E{eps[-1].get('episodeNumber', 0):02d}"
+    return lab
+
+
+class Engine:
+    def __init__(self):
+        self.urgent, self.light, self.heavy = queue.Queue(), queue.Queue(), queue.Queue()
+        self.pending = set()
+        self.pending_lock = threading.Lock()
+        self.current = None
+        self.started = False
+        self.next_full_scan = 0
+        self.paused = False
+
+    # ------------------------------------------------------------- queue
+    def start(self):
+        if self.started:
+            return
+        self.started = True
+        threading.Thread(target=self._worker, daemon=True, name="subarr-worker").start()
+        threading.Thread(target=self._scheduler, daemon=True, name="subarr-scheduler").start()
+
+    URGENT = ("restore", "fix_now", "check_now", "generate_now", "sync_item")
+    HEAVY = ("generate",)
+
+    def enqueue(self, *job):
+        with self.pending_lock:
+            if job in self.pending:
+                return False
+            self.pending.add(job)
+        q = self.urgent if job[0] in self.URGENT else self.heavy if job[0] in self.HEAVY else self.light
+        q.put(job)
+        return True
+
+    def queue_size(self):
+        return self.urgent.qsize() + self.light.qsize() + self.heavy.qsize()
+
+    def _next_job(self):
+        while True:
+            for q, gate in ((self.urgent, True), (self.light, not self.paused),
+                            (self.heavy, not self.paused and settings.in_quiet_hours(datetime.now().hour))):
+                if gate:
+                    try:
+                        return q.get_nowait()
+                    except queue.Empty:
+                        pass
+            time.sleep(1)
+
+    def _worker(self):
+        while True:
+            job = self._next_job()
+            with self.pending_lock:
+                self.pending.discard(job)
+            self.current = job
+            try:
+                getattr(self, "job_" + job[0])(*job[1:])
+            except arr.ArrError as e:
+                db.log("error", "Sonarr/Radarr error", str(e))
+                log.warning("%s: %s", job, e)
+            except Exception as e:  # noqa: BLE001 - never let the worker die
+                log.exception("job %s failed", job)
+                db.log("error", "Internal error", f"{job[0]}: {e.__class__.__name__}: {e}")
+            finally:
+                self.current = None
+
+    def _scheduler(self):
+        time.sleep(5)
+        # generations that were queued before a restart
+        for r in db.q("SELECT app, file_id FROM files WHERE status='gen_queued'"):
+            self.enqueue("generate", r["app"], r["file_id"])
+        while True:
+            try:
+                interval = max(15, int(settings.get("scan_interval_min") or 360)) * 60
+                if now() >= self.next_full_scan:
+                    self.next_full_scan = now() + interval
+                    self.enqueue("full_scan")
+                if now() - float(settings.get("last_backup") or 0) > DAY:
+                    db.backup()
+                    settings.set("last_backup", now())
+                    writer.cleanup(int(settings.get("backup_days") or 30))
+            except Exception:  # noqa: BLE001
+                log.exception("scheduler tick failed")
+            time.sleep(60)
+
+    # ------------------------------------------------------------- library
+    def job_full_scan(self):
+        for app in arr.configured_apps():
+            self.sync_library(app)
+            for it in db.q("SELECT item_id FROM items WHERE app=? AND enabled=1 ORDER BY sort_title", (app,)):
+                try:
+                    self.sync_files(app, it["item_id"])
+                except arr.ArrError as e:
+                    log.warning("sync of %s %s failed: %s", app, it["item_id"], e)
+
+    def sync_library(self, app):
+        c = arr.client(app)
+        seen = set()
+        for it in c.items():
+            iid = it["id"]
+            seen.add(iid)
+            imgs = {i.get("coverType"): i.get("remoteUrl") or i.get("url") for i in it.get("images") or []}
+            meta = {"overview": it.get("overview") or "", "network": it.get("network") or it.get("studio") or "",
+                    "genres": it.get("genres") or [], "series_type": it.get("seriesType") or "",
+                    "original_language": (it.get("originalLanguage") or {}).get("name") or "",
+                    "has_poster": bool(imgs.get("poster")), "has_fanart": bool(imgs.get("fanart"))}
+            files = (it.get("statistics") or {}).get("episodeFileCount") if app == "sonarr" else \
+                (1 if it.get("hasFile") else 0)
+            db.x("INSERT INTO items (app, item_id, title, sort_title, year, path, meta, file_count, last_sync) "
+                 "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(app, item_id) DO UPDATE SET title=excluded.title, "
+                 "sort_title=excluded.sort_title, year=excluded.year, path=excluded.path, meta=excluded.meta, "
+                 "file_count=excluded.file_count, last_sync=excluded.last_sync",
+                 (app, iid, it.get("title"), it.get("sortTitle") or it.get("title"), it.get("year"), it.get("path"),
+                  json.dumps(meta), files or 0, now()))
+        for r in db.q("SELECT item_id FROM items WHERE app=?", (app,)):
+            if r["item_id"] not in seen:
+                db.x("DELETE FROM items WHERE app=? AND item_id=?", (app, r["item_id"]))
+                db.x("DELETE FROM files WHERE app=? AND item_id=?", (app, r["item_id"]))
+
+    def job_sync_item(self, app, item_id):
+        if not db.q1("SELECT 1 FROM items WHERE app=? AND item_id=?", (app, item_id)):
+            self.sync_library(app)
+        self.sync_files(app, item_id)
+
+    def sync_files(self, app, item_id):
+        """Pull the item's files from Sonarr/Radarr; queue a check for anything new or changed."""
+        item = db.q1("SELECT * FROM items WHERE app=? AND item_id=?", (app, item_id))
+        if not item:
+            return
+        c = arr.client(app)
+        files = c.files(item_id)
+        eps = {}
+        if app == "sonarr":
+            for e in c.episodes(item_id):
+                if e.get("episodeFileId"):
+                    eps.setdefault(e["episodeFileId"], []).append(e)
+        seen = set()
+        for f in files:
+            fid = f["id"]
+            seen.add(fid)
+            fe = eps.get(fid, [])
+            label = ep_label(fe) if app == "sonarr" else "Movie"
+            mi = f.get("mediaInfo") or {}
+            season = fe[0].get("seasonNumber") if fe else f.get("seasonNumber")
+            episode = min((e.get("episodeNumber", 0) for e in fe), default=0)
+            row = db.q1("SELECT * FROM files WHERE app=? AND file_id=?", (app, fid))
+            db.x("INSERT INTO files (app, file_id, item_id, label, season, episode, path, size, audio, arr_subs, updated_at) "
+                 "VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(app, file_id) DO UPDATE SET label=excluded.label, "
+                 "season=excluded.season, episode=excluded.episode, path=excluded.path, size=excluded.size, "
+                 "audio=excluded.audio, arr_subs=excluded.arr_subs",
+                 (app, fid, item_id, label, season, episode, f.get("path"), f.get("size"),
+                  mi.get("audioLanguages") or "", mi.get("subtitles") or "", now()))
+            if item["enabled"] and (not row or row["status"] not in ("ignored", "gen_queued")):
+                sig = local_sig(settings.map_path(f.get("path")))
+                if sig is None:
+                    if not row or row["status"] != "error":
+                        self._set(app, fid, status="error", detail=self._missing_file_msg(f.get("path")))
+                elif not row or row["sig"] != sig or row["status"] == "unchecked":
+                    self.enqueue("check", app, fid)
+        for r in db.q("SELECT file_id FROM files WHERE app=? AND item_id=?", (app, item_id)):
+            if r["file_id"] not in seen:
+                db.x("DELETE FROM files WHERE app=? AND file_id=?", (app, r["file_id"]))
+        self.refresh_item(app, item_id)
+
+    @staticmethod
+    def _missing_file_msg(path):
+        local = settings.map_path(path)
+        return (f"Subarr can't see the file. Sonarr/Radarr say {path}" +
+                (f", which is {local} in Subarr" if local != path else "") +
+                ". Mount your media at the same path Sonarr/Radarr use, or add a path mapping in Settings.")
+
+    def refresh_item(self, app, item_id):
+        rows = db.q("SELECT status FROM files WHERE app=? AND item_id=?", (app, item_id))
+        counts = {}
+        for r in rows:
+            counts[r["status"]] = counts.get(r["status"], 0) + 1
+        st = {r["status"] for r in rows}
+        state = ("red" if st & set(BAD_STATES) else "yellow" if st & set(UNSURE_STATES + ("gen_queued",)) else
+                 "green" if st and st <= set(OK_STATES + ("ignored",)) else "none")
+        if st == {"unchecked"} or not st:
+            state = "none"
+        db.x("UPDATE items SET summary=?, state=? WHERE app=? AND item_id=?",
+             (json.dumps(counts), state, app, item_id))
+
+    def _set(self, app, file_id, **kw):
+        kw["updated_at"] = now()
+        cols = ", ".join(f"{k}=?" for k in kw)
+        db.x(f"UPDATE files SET {cols} WHERE app=? AND file_id=?", (*kw.values(), app, file_id))
+
+    # ------------------------------------------------------------- choosing what to check
+    def choose(self, local):
+        """Find the subtitle to check and the audio to check it against."""
+        info = media.probe(local)
+        if not info:
+            return None, "Couldn't read the file with ffprobe."
+        target = languages.primary()
+        side = [s for s in media.sidecars(local) if settings.get("check_forced") or not s["forced"]]
+        tagged = [s for s in side if s["lang"] == target]
+        untagged = [s for s in side if not s["lang"]] if settings.get("assume_untagged_sidecar") else []
+        pick = sorted(tagged, key=lambda s: (s["sdh"], len(s["tags"]))) or untagged
+        src = None
+        if pick:
+            s = pick[0]
+            src = {"kind": "sidecar", "path": s["path"], "fmt": "ass" if s["fmt"] in ("ass", "ssa") else s["fmt"],
+                   "lang": s["lang"] or target, "others": [x["path"] for x in tagged + untagged if x is not s]}
+        else:
+            emb = [s for s in info["subs"] if s["lang"] == target and (settings.get("check_forced") or not s["forced"])]
+            text = [s for s in emb if s["text"]]
+            if text:
+                s = sorted(text, key=lambda s: (s["sdh"], not s["default"]))[0]
+                src = {"kind": "embedded", "n": s["n"], "codec": s["codec"],
+                       "fmt": "ass" if s["codec"] in ("ass", "ssa") else "srt", "lang": target, "title": s["title"]}
+            elif emb:
+                src = {"kind": "image", "codec": emb[0]["codec"], "lang": target}
+        # audio: same language as the subtitle when there is one (text mode), else the main track (timing mode)
+        tracks = info["audio"]
+        if not tracks:
+            return None, "The file has no audio track."
+        same = [a for a in tracks if a["lang"] == target]
+        main = next((a for a in tracks if a["default"]), tracks[0])
+        order = []
+        if same:
+            order.append(same[0])
+        if main not in order:
+            order.append(main)
+        return {"info": info, "source": src, "audio": order, "target": target}, None
+
+    # ------------------------------------------------------------- the check
+    def job_check(self, app, file_id, manual=False):
+        f = db.q1("SELECT * FROM files WHERE app=? AND file_id=?", (app, file_id))
+        if not f:
+            return
+        item = db.q1("SELECT * FROM items WHERE app=? AND item_id=?", (app, f["item_id"])) or {}
+        name = f"{item.get('title', '?')} {f['label'] if app == 'sonarr' else ''}".strip()
+        local = settings.map_path(f["path"])
+        sig = local_sig(local)
+        if sig is None:
+            self._set(app, file_id, status="error", detail=self._missing_file_msg(f["path"]))
+            return self.refresh_item(app, f["item_id"])
+        ch, err = self.choose(local)
+        if err:
+            self._set(app, file_id, status="error", detail=err, sig=sig, last_check=now())
+            return self.refresh_item(app, f["item_id"])
+        src, target = ch["source"], ch["target"]
+        lname = languages.name(target)
+        if not src:
+            self._set(app, file_id, status="missing", detail=f"No {lname} subtitle.", source=None, verdict=None,
+                      sig=sig, last_check=now())
+            if settings.get("auto_generate_missing") or manual:
+                self.queue_generation(app, file_id, name, f"no {lname} subtitle", manual)
+            return self.refresh_item(app, f["item_id"])
+        if src["kind"] == "image":
+            self._set(app, file_id, status="image_only", source=json.dumps(src), sig=sig, last_check=now(),
+                      detail=f"The only {lname} subtitle is a picture-based track ({src['codec']}), which can't be "
+                             "read as text to check. Generate one if you want a checked subtitle.")
+            return self.refresh_item(app, f["item_id"])
+        try:
+            sub = self.load_sub(local, src)
+        except Exception as e:  # noqa: BLE001
+            self._set(app, file_id, status="error", detail=f"Couldn't read the subtitle: {e}", sig=sig, last_check=now())
+            return self.refresh_item(app, f["item_id"])
+        duration = ch["info"]["duration"]
+        v, track = self.run_check(local, sub, src, ch, duration)
+        src["audio_n"], src["audio_lang"] = track["n"], track["lang"]
+        self.apply_verdict(app, f, item, name, local, sig, src, sub, v, duration, manual)
+
+    def load_sub(self, local, src):
+        if src["kind"] == "sidecar":
+            return subs.load(src["path"])
+        data = media.extract_sub(local, src["n"], src["fmt"])
+        if data is None:
+            raise RuntimeError("ffmpeg couldn't extract the embedded track")
+        return subs.parse(subs.decode(data), src["fmt"])
+
+    def clip_fn(self, local, audio_n):
+        return lambda start, length: media.audio(local, audio_n, start, length)
+
+    def run_check(self, local, sub, src, ch, duration):
+        """Check against the same-language audio first; if that can't decide, try the main audio track."""
+        c = cfg()
+        results = []
+        for a in ch["audio"]:
+            v = sync.check(self.clip_fn(local, a["n"]), sub, src["lang"], a["lang"], duration, c)
+            results.append((v, a))
+            if v["kind"] in ("in_sync",) + sync.FIXABLE:
+                return v, a
+        if len(results) > 1:
+            (v1, _), (v2, a2) = results[0], results[1]
+            # a dub's script rarely matches the subtitles word for word: don't call it wrong on that alone
+            if v1["kind"] == "mismatch" and v2["kind"] != "mismatch":
+                return v2, a2
+        return results[0]
+
+    def apply_verdict(self, app, f, item, name, local, sig, src, sub, v, duration, manual, force_fix=False):
+        file_id = f["file_id"]
+        kind = v["kind"]
+        dry = settings.get("dry_run")
+        store = {"verdict": json.dumps(v), "source": json.dumps(src), "sig": sig, "last_check": now()}
+        where = "subtitle next to the video" if src["kind"] == "sidecar" else "embedded subtitle"
+        if kind == "in_sync":
+            self._set(app, file_id, status="in_sync", detail=f"{v['detail']} ({where})", **store)
+        elif kind in sync.FIXABLE:
+            if dry or not (settings.get("auto_fix") or manual or force_fix):
+                why = "Dry run: would re-time it." if dry else "Re-time it with the Fix button."
+                self._set(app, file_id, status="out_of_sync", detail=f"{v['detail']} {why}", **store)
+            else:
+                self._set(app, file_id, **store)
+                self.fix(app, f, item, name, local, src, sub, v, duration, manual)
+        elif kind in ("mismatch", "unclear"):
+            auto = settings.get("auto_generate_bad")
+            msg = v["detail"] + (" Dry run: would generate a new one." if dry else
+                                 " A new one is queued." if auto or manual else " Use Generate to make a new one.")
+            self._set(app, file_id, status="bad", detail=msg, **store)
+            if (auto or manual) and not dry:
+                self.queue_generation(app, file_id, name, "the subtitle can't be fixed", manual)
+        else:
+            self._set(app, file_id, status="review", detail=v["detail"], **store)
+            db.log("review", f"Needs review: {name}", v["detail"], app, f["item_id"], file_id)
+            notify.send("review", f"Needs review: {name}", v["detail"])
+        self.refresh_item(app, f["item_id"])
+
+    # ------------------------------------------------------------- fixing
+    def fix(self, app, f, item, name, local, src, sub, v, duration, manual):
+        file_id = f["file_id"]
+        new = sync.apply_fix(sub, v)
+        vv = sync.verify(self.clip_fn(local, src["audio_n"]), new, src["lang"], src.get("audio_lang"), duration, cfg())
+        if vv["kind"] != "in_sync":
+            msg = f"{v['detail']} Re-timing didn't check out ({vv['detail']})"
+            if settings.get("auto_generate_bad") or manual:
+                self._set(app, file_id, status="bad", detail=msg + " A new subtitle is queued.")
+                self.queue_generation(app, file_id, name, "re-timing failed", manual)
+            else:
+                self._set(app, file_id, status="bad", detail=msg + " Use Generate to make a new one.")
+            db.log("failed", f"Couldn't re-time {name}", msg, app, f["item_id"], file_id)
+            notify.send("failed", f"Couldn't re-time {name}", msg)
+            return
+        if src["kind"] == "sidecar":
+            path, replace = src["path"], []
+        else:
+            path = writer.target_path(local, src["lang"], src["fmt"])
+            replace = []
+        if not writer.writable(path):
+            self._set(app, file_id, status="out_of_sync",
+                      detail=f"{v['detail']} Subarr can't write next to the video (media mounted read-only?).")
+            return
+        cid = writer.save(app, f["item_id"], file_id, "retime", path, new.dumps(), replace,
+                          {"verdict": v["kind"], "detail": v["detail"]})
+        extra = ""
+        if src["kind"] == "embedded" and settings.get("remove_bad_embedded"):
+            try:
+                writer.remove_embedded(app, f["item_id"], file_id, local, src["n"])
+                extra = " The out-of-sync embedded track was removed."
+            except Exception as e:  # noqa: BLE001
+                extra = f" (The embedded track was kept: {e}.)"
+        msg = f"{v['detail']} Re-timed and confirmed: {vv['detail']}{extra}"
+        self._set(app, file_id, status="fixed", detail=msg, sig=local_sig(local),
+                  source=json.dumps({**src, "written": path, "change": cid}))
+        db.log("fixed", f"Re-timed {name}", msg, app, f["item_id"], file_id)
+        notify.send("fixed", f"Re-timed {name}", msg)
+        plex.refresh(f["path"])
+
+    # ------------------------------------------------------------- generating
+    def queue_generation(self, app, file_id, name, why, manual=False):
+        if settings.get("dry_run") and not manual:
+            return
+        self._set(app, file_id, status="gen_queued")
+        if manual:
+            self.enqueue("generate_now", app, file_id)
+        else:
+            self.enqueue("generate", app, file_id)
+        db.log("info", f"Queued a new subtitle for {name}", f"Because {why}.", app,
+               (db.q1("SELECT item_id FROM files WHERE app=? AND file_id=?", (app, file_id)) or {}).get("item_id"),
+               file_id)
+
+    def job_generate_now(self, app, file_id):
+        self.job_generate(app, file_id)
+
+    def job_generate(self, app, file_id):
+        f = db.q1("SELECT * FROM files WHERE app=? AND file_id=?", (app, file_id))
+        if not f or f["status"] != "gen_queued":
+            return
+        item = db.q1("SELECT * FROM items WHERE app=? AND item_id=?", (app, f["item_id"])) or {}
+        name = f"{item.get('title', '?')} {f['label'] if app == 'sonarr' else ''}".strip()
+        local = settings.map_path(f["path"])
+        ch, err = self.choose(local)
+        if err:
+            self._set(app, file_id, status="error", detail=err)
+            return self.refresh_item(app, f["item_id"])
+        target = ch["target"]
+        src = ch["source"]
+        audio = ch["audio"][0]
+        if audio["lang"] != target and len(ch["audio"]) > 1:
+            audio = ch["audio"][-1]  # the main track; translate from it
+        path = writer.target_path(local, target, "srt")
+        if not writer.writable(path):
+            self._set(app, file_id, status="error", detail="Subarr can't write next to the video (media read-only?).")
+            return self.refresh_item(app, f["item_id"])
+        t = now()
+        samples = media.audio(local, audio["n"])
+        if samples.size < asr.SR * 10:
+            self._set(app, file_id, status="error", detail="Couldn't read the audio.")
+            return self.refresh_item(app, f["item_id"])
+        try:
+            sub, info = generate.generate(samples, audio["lang"], target)
+        except generate.GenerateError as e:
+            self._set(app, file_id, status="review", detail=str(e))
+            db.log("review", f"Couldn't generate {name}", str(e), app, f["item_id"], file_id)
+            return self.refresh_item(app, f["item_id"])
+        del samples
+        # the bad subtitle (if it was a file) is moved aside so players don't pick it
+        replace = []
+        if src and src["kind"] == "sidecar":
+            replace.append(src["path"])
+        cid = writer.save(app, f["item_id"], file_id, "generate", path, sub.dumps(), replace,
+                          {"lines": info["lines"], "task": info["task"], "model": info["model"]})
+        took = now() - t
+        how = "translated to English" if info["task"] == "translate" else "transcribed"
+        msg = (f"Generated {info['lines']} lines ({how} with the {info['model']} model, {took / 60:.0f} min)."
+               + (" The old subtitle was moved to the backup folder." if replace else ""))
+        if src and src["kind"] == "embedded" and settings.get("remove_bad_embedded"):
+            try:
+                writer.remove_embedded(app, f["item_id"], file_id, local, src["n"])
+                msg += " The bad embedded track was removed."
+            except Exception as e:  # noqa: BLE001
+                msg += f" (The embedded track was kept: {e}.)"
+        self._set(app, file_id, status="generated", detail=msg, sig=local_sig(local),
+                  source=json.dumps({"kind": "generated", "written": path, "change": cid, "lang": target}))
+        db.log("generated", f"Generated subtitles for {name}", msg, app, f["item_id"], file_id)
+        notify.send("generated", f"Generated subtitles for {name}", msg)
+        plex.refresh(f["path"])
+        self.refresh_item(app, f["item_id"])
+
+    # ------------------------------------------------------------- buttons
+    def job_check_now(self, app, file_id):
+        self.job_check(app, file_id, manual=False)
+
+    def job_fix_now(self, app, file_id):
+        """Fix button: re-check (the file may have changed) and re-time even if auto-fix is off."""
+        f = db.q1("SELECT * FROM files WHERE app=? AND file_id=?", (app, file_id))
+        if not f:
+            return
+        if settings.get("dry_run"):
+            db.log("info", "Dry run is on", "Turn it off in Settings to let Subarr change files.")
+            return
+        self.job_check(app, file_id, manual=True)
+
+    def job_restore(self, change_id):
+        ch = writer.restore(change_id)
+        db.x("UPDATE files SET status='ignored', detail=?, sig=NULL WHERE app=? AND file_id=?",
+             ("Restored the original. Subarr leaves this file alone until you press Check.", ch["app"], ch["file_id"]))
+        f = db.q1("SELECT * FROM files WHERE app=? AND file_id=?", (ch["app"], ch["file_id"]))
+        if f:
+            db.x("UPDATE files SET sig=? WHERE app=? AND file_id=?",
+                 (local_sig(settings.map_path(f["path"])), ch["app"], ch["file_id"]))
+            self.refresh_item(ch["app"], f["item_id"])
+            plex.refresh(f["path"])
+        db.log("info", "Restored original subtitle", ch["path"], ch["app"], ch["item_id"], ch["file_id"])
+
+
+engine = Engine()
