@@ -91,6 +91,7 @@ def m_files(seriesId: int):
              "mediaInfo": {"audioLanguages": "English", "subtitles": ""}} for n, p in eps.items()]
 
 
+os.environ["SUBARR_SEARCH_ROOTS"] = MEDIA  # where Subarr looks for the share (normally: everything mounted)
 PORT = 18990
 threading.Thread(target=lambda: uvicorn.run(mock, host="127.0.0.1", port=PORT, log_level="error"), daemon=True).start()
 time.sleep(1.5)
@@ -155,8 +156,8 @@ with TestClient(app, base_url="http://localhost") as c:
                follow_redirects=False)
     check(r.status_code == 303 and db.q1("SELECT 1 FROM users"), "setup creates the login")
     H = {"X-CSRF-Token": csrf}
-    r = c.post("/api/settings", headers=H, json={"sonarr_url": f"http://127.0.0.1:{PORT}", "sonarr_api_key": "k",
-                                                  "path_mappings": f"/tv={MEDIA}/tv"})
+    # no path mapping given: Sonarr says /tv/..., the share is somewhere else; Subarr must work it out
+    r = c.post("/api/settings", headers=H, json={"sonarr_url": f"http://127.0.0.1:{PORT}", "sonarr_api_key": "k"})
     check(r.status_code == 200, "settings save")
     check(c.post("/api/settings/test/sonarr", headers=H, json={}).json().get("version") == "4.0.0-test",
           "Sonarr connection test")
@@ -165,6 +166,8 @@ with TestClient(app, base_url="http://localhost") as c:
     # ---- dry run first: report only
     t = time.time()
     drain()
+    check(settings.get("path_mappings") == f"/tv={MEDIA}/tv",
+          f"path mapping worked out automatically -> {settings.get('path_mappings')!r}")
     check(fstat(1)["status"] == "in_sync", f"E01 in sync -> {fstat(1)['status']}: {fstat(1)['detail']}")
     check(fstat(2)["status"] == "out_of_sync", f"E02 2.2s late found (dry run) -> {fstat(2)['detail']}")
     check(fstat(3)["status"] == "missing", "E03 has no subtitle -> missing")

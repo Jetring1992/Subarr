@@ -12,7 +12,7 @@ import threading
 import time
 from datetime import datetime
 
-from . import arr, asr, db, generate, languages, media, notify, plex, settings, subs, sync, writer
+from . import arr, asr, db, generate, languages, media, notify, pathfind, plex, settings, subs, sync, writer
 
 log = logging.getLogger("subarr.engine")
 DAY = 86400
@@ -170,6 +170,10 @@ class Engine:
                  "file_count=excluded.file_count, last_sync=excluded.last_sync",
                  (app, iid, it.get("title"), it.get("sortTitle") or it.get("title"), it.get("year"), it.get("path"),
                   json.dumps(meta), files or 0, now()))
+        try:
+            pathfind.auto_map(app)
+        except Exception:  # noqa: BLE001 - a guess that fails must not stop the sync
+            log.exception("automatic path mapping failed")
         for r in db.q("SELECT item_id FROM items WHERE app=?", (app,)):
             if r["item_id"] not in seen:
                 db.x("DELETE FROM items WHERE app=? AND item_id=?", (app, r["item_id"]))
@@ -225,7 +229,8 @@ class Engine:
         local = settings.map_path(path)
         return (f"Subarr can't see the file. Sonarr/Radarr say {path}" +
                 (f", which is {local} in Subarr" if local != path else "") +
-                ". Mount your media at the same path Sonarr/Radarr use, or add a path mapping in Settings.")
+                ". Subarr tries to find the right folder by itself on each library sync; if it can't, mount your media "
+                "at the same path Sonarr/Radarr use, or add a path mapping in Settings (e.g. /tv=/media/tv).")
 
     def refresh_item(self, app, item_id):
         rows = db.q("SELECT status FROM files WHERE app=? AND item_id=?", (app, item_id))
