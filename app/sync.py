@@ -362,20 +362,43 @@ class Checker:
                 else:
                     return None  # a third gap: more than a simple cut
             segs.append({"from": lo, "to": hi, "offset": oa, "next": ob})
-        # boundary in subtitle time: the biggest pause between lines inside the uncertain stretch
+        # where exactly is the jump? try every pause between lines in the uncertain stretch and keep the one
+        # whose re-timed subtitles line up best with the speech actually heard there
         out = []
         all_cues = sorted(self.sub.cues, key=lambda c: c.start)
-        for s in segs:
-            a, b = sorted((s["from"] + s["offset"], s["to"] + s["next"]))
-            inside = [c for c in all_cues if a - 5 <= c.start <= b + 5]
-            cut = (a + b) / 2
-            if len(inside) >= 2:
-                gaps = [(inside[i + 1].start - inside[i].end, (inside[i].end + inside[i + 1].start) / 2)
-                        for i in range(len(inside) - 1)]
-                cut = max(gaps)[1]
-            out.append({"until": round(cut, 3), "offset": round(s["offset"], 3)})
+        for sg in segs:
+            out.append({"until": round(self.locate_cut(sg, all_cues), 3), "offset": round(sg["offset"], 3)})
         out.append({"until": None, "offset": round(segs[-1]["next"], 3)})
         return out
+
+    def locate_cut(self, sg, all_cues):
+        oa, ob = sg["offset"], sg["next"]
+        a, b = sorted((sg["from"] + oa, sg["to"] + ob))
+        inside = [c for c in all_cues if a - 10 <= c.start <= b + 10]
+        if len(inside) < 2:
+            return (a + b) / 2
+        cands = [(inside[i].end + inside[i + 1].start) / 2 for i in range(len(inside) - 1)]
+        fallback = max((inside[i + 1].start - inside[i].end, cands[i]) for i in range(len(cands)))[1]
+        t0 = max(0.0, min(sg["from"], sg["to"]) - 20)
+        t1 = max(sg["from"], sg["to"]) + 20
+        if t1 - t0 > 600:
+            return fallback
+        samples = self.clip_fn(t0, t1 - t0)
+        if samples is None or samples.size < asr.SR * 5:
+            return fallback
+        regions = [(t0 + s, t0 + e) for s, e in self.vad(samples)]
+        speech = 2 * asr.speech_mask(regions, t0, t1, HZ).astype(np.float32) - 1
+        if (speech > 0).mean() < 0.1:
+            return fallback
+        sc = [c for c in self.cues if t0 - 60 <= c.start - min(oa, ob) and c.start - max(oa, ob) <= t1 + 60]
+        best, best_score = fallback, None
+        for x in cands:
+            moved = [((c.start - (oa if c.start <= x else ob)), (c.end - (oa if c.start <= x else ob))) for c in sc]
+            m = 2 * asr.speech_mask(moved, t0, t1, HZ).astype(np.float32) - 1
+            score = float((m * speech).sum())
+            if best_score is None or score > best_score:
+                best, best_score = x, score
+        return best
 
 
 def theil_sen(x, y):
