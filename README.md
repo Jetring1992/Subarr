@@ -109,7 +109,7 @@ The first scan of a large library takes a while, but only new or changed files a
 
 - Whisper can only *translate* into English. Japanese audio → English subtitles works; Japanese audio → Spanish subtitles doesn't.
 - In different-language mode, a subtitle for the wrong episode can't be told apart from a bad fit, so it goes to *Needs review* rather than being replaced.
-- Picture-based subtitles (PGS/VobSub) can't be checked, only replaced by generating.
+- Picture-based subtitles (Blu-ray PGS, DVD VobSub) have no words to read. Subarr checks when each picture appears against when people talk; if that confirms it they're **In sync**, if they're clearly off they're flagged (they can't be re-timed, only replaced by generating), and otherwise they count as good: **Disc subs (trusted)** (Settings → *Trust disc subtitles*).
 - Generated subtitles are only as good as Whisper: names and made-up terms (anime!) can be misspelled.
 
 ## Development

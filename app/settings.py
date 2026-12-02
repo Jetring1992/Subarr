@@ -25,7 +25,8 @@ DEFAULTS = {
     "auto_generate_bad": True,         # generate when a subtitle can't be fixed (wrong episode, different cut...)
     "monitor_new": False,              # new shows/movies from Sonarr/Radarr start monitored
     "assume_untagged_sidecar": True,   # a sidecar with no language in its name counts as your language
-    "check_forced": False,             # forced subtitles only cover a few lines: skipped by default
+    "check_forced": False,
+    "trust_disc_subs": True,           # picture subtitles (PGS/VobSub) count as good unless their timing is clearly off             # forced subtitles only cover a few lines: skipped by default
     "remove_bad_embedded": False,      # remux out an embedded track that was out of sync (sidecar written instead)
     "output_tag": "",                  # extra name part for files Subarr writes, e.g. "subarr" -> Show.en.subarr.srt
     # sync check
@@ -56,6 +57,7 @@ DEFAULTS = {
     "jellyfin_api_key": "",
     "last_backup": 0,
     "monitor_optin_done": False,
+    "picture_check_done": False,
 }
 
 SECRET_KEYS = {"sonarr_api_key", "radarr_api_key", "plex_token", "jellyfin_api_key", "secret_key", "api_key"}
@@ -132,6 +134,10 @@ def ensure_bootstrap():
         db.x("UPDATE files SET status='unchecked', detail=NULL, sig=NULL WHERE status IN ('error','unchecked','review')")
         db.x("UPDATE items SET summary='{}', state='none'")
         set("monitor_optin_done", True)
+    if not get("picture_check_done"):
+        # v0.4: picture subtitles get a timing check and can be trusted: look at them again
+        db.x("UPDATE files SET status='unchecked', sig=NULL WHERE status='image_only'")
+        set("picture_check_done", True)
     if not get("secret_key"):
         set("secret_key", secrets.token_urlsafe(48))
     if not get("api_key"):

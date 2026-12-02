@@ -119,3 +119,28 @@ def fake_whisper(script, state, word_error=0.08, jitter=0.08, seed=3):
         segs = [(0, t1 - t0, " ".join(w.text for w in words), 0.05 if words else 0.95)]
         return Transcript(words, segs, "en", 0.99)
     return transcribe
+
+
+def pgs(cues, path, w=1920, h=1080):
+    """Write a Blu-ray PGS (.sup) subtitle stream: a bar for each cue, cleared at its end."""
+    import struct
+
+    def seg(pts, kind, data):
+        t = int(round(pts * 90000))
+        return b"PG" + struct.pack(">IIBH", t, t, kind, len(data)) + data
+
+    ow, oh = 400, 40
+    line = bytes([0, 0xC0 | (ow >> 8), ow & 0xFF, 1, 0, 0])      # ow pixels of colour 1, end of line
+    rle = line * oh
+    out = bytearray()
+    for n, (s, e, _t) in enumerate(cues):
+        x, y = (w - ow) // 2, h - 120
+        pcs = struct.pack(">HHBHBBBB", w, h, 0x10, n * 2, 0x80, 0, 0, 1) + struct.pack(">HBBHH", 0, 0, 0, x, y)
+        wds = struct.pack(">BBHHHH", 1, 0, x, y, ow, oh)
+        pds = struct.pack(">BB", 0, 0) + bytes([1, 235, 128, 128, 255])
+        ods = struct.pack(">HBB", 0, 0, 0xC0) + (len(rle) + 4).to_bytes(3, "big") + struct.pack(">HH", ow, oh) + rle
+        out += seg(s, 0x16, pcs) + seg(s, 0x17, wds) + seg(s, 0x14, pds) + seg(s, 0x15, ods) + seg(s, 0x80, b"")
+        clear = struct.pack(">HHBHBBBB", w, h, 0x10, n * 2 + 1, 0x00, 0, 0, 0)
+        out += seg(e, 0x16, clear) + seg(e, 0x17, wds) + seg(e, 0x80, b"")
+    with open(path, "wb") as f:
+        f.write(out)

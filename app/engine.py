@@ -17,7 +17,7 @@ from . import arr, asr, db, generate, languages, media, notify, pathfind, plex, 
 log = logging.getLogger("subarr.engine")
 DAY = 86400
 
-OK_STATES = ("in_sync", "fixed", "generated")
+OK_STATES = ("in_sync", "fixed", "generated", "trusted")
 BAD_STATES = ("out_of_sync", "bad", "missing")
 UNSURE_STATES = ("review", "image_only", "error")
 
@@ -288,7 +288,8 @@ class Engine:
                 src = {"kind": "embedded", "n": s["n"], "codec": s["codec"],
                        "fmt": "ass" if s["codec"] in ("ass", "ssa") else "srt", "lang": target, "title": s["title"]}
             elif emb:
-                src = {"kind": "image", "codec": emb[0]["codec"], "lang": target}
+                s = sorted(emb, key=lambda s: (s["sdh"], not s["default"]))[0]
+                src = {"kind": "image", "n": s["n"], "codec": s["codec"], "lang": target, "title": s["title"]}
         # audio: same language as the subtitle when there is one (text mode), else the main track (timing mode)
         tracks = info["audio"]
         if not tracks:
@@ -329,9 +330,7 @@ class Engine:
                 self.queue_generation(app, file_id, name, f"no {lname} subtitle", manual)
             return self.refresh_item(app, f["item_id"])
         if src["kind"] == "image":
-            self._set(app, file_id, status="image_only", source=json.dumps(src), sig=sig, last_check=now(),
-                      detail=f"The only {lname} subtitle is a picture-based track ({src['codec']}), which can't be "
-                             "read as text to check. Generate one if you want a checked subtitle.")
+            self.check_picture(app, f, name, local, sig, src, ch, manual)
             return self.refresh_item(app, f["item_id"])
         try:
             sub = self.load_sub(local, src)
@@ -342,6 +341,42 @@ class Engine:
         v, track = self.run_check(local, sub, src, ch, duration)
         src["audio_n"], src["audio_lang"] = track["n"], track["lang"]
         self.apply_verdict(app, f, item, name, local, sig, src, sub, v, duration, manual)
+
+    def check_picture(self, app, f, name, local, sig, src, ch, manual):
+        """Picture subtitles (Blu-ray PGS, DVD VobSub): no words to read, but each picture's on-screen time is
+        known, so the timing check (speech vs. subtitle on screen) still works. Usually disc subs are right."""
+        file_id = f["file_id"]
+        kind = "Blu-ray (PGS)" if "pgs" in src["codec"] else "DVD (VobSub)" if "dvd" in src["codec"] else src["codec"]
+        store = {"source": json.dumps(src), "sig": sig, "last_check": now()}
+        trust = settings.get("trust_disc_subs")
+        unsure = "trusted" if trust else "image_only"
+        trusted_msg = (f"Picture subtitles from the disc ({kind}). These come with the video and are almost always "
+                       "in sync, so they count as good.")
+        timings = media.picture_timings(local, src["n"])
+        if len(timings) < 10:
+            self._set(app, file_id, status=unsure, verdict=None, **store,
+                      detail=trusted_msg + " There were too few lines to check the timing." if trust else
+                      f"Picture subtitles ({kind}) with too few lines to check.")
+            return
+        sub = subs.Subtitle("srt", [subs.Cue(s, e, "picture subtitle") for s, e in timings])
+        audio = ch["audio"][-1]  # the main track: disc subtitles are timed to the original audio
+        v = sync.check(self.clip_fn(local, audio["n"]), sub, src["lang"], audio["lang"], ch["info"]["duration"],
+                       cfg(), timing_only=True)
+        src.update(audio_n=audio["n"], audio_lang=audio["lang"])
+        store.update(verdict=json.dumps(v), source=json.dumps(src))
+        if v["kind"] == "in_sync":
+            self._set(app, file_id, status="in_sync", detail=f"Picture subtitles ({kind}): {v['detail']}", **store)
+        elif v["kind"] in sync.FIXABLE:
+            msg = (f"Picture subtitles ({kind}) are out of sync: {v['detail']} They're images, so Subarr can't "
+                   "re-time them; Generate makes a text subtitle instead.")
+            auto = settings.get("auto_generate_bad") and not settings.get("dry_run")
+            self._set(app, file_id, status="bad", detail=msg + (" A new one is queued." if auto else ""), **store)
+            if auto:
+                self.queue_generation(app, file_id, name, "the picture subtitles are out of sync", manual)
+        else:
+            self._set(app, file_id, status=unsure, **store,
+                      detail=(trusted_msg + " The quick timing check couldn't confirm it (not enough clear dialogue).")
+                      if trust else f"Picture subtitles ({kind}): {v['detail']}")
 
     def load_sub(self, local, src):
         if src["kind"] == "sidecar":

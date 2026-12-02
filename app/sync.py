@@ -182,7 +182,7 @@ def window_offset_timing(regions, cues, t0, length, search):
 class Checker:
     """One sync check of one subtitle against one audio track."""
 
-    def __init__(self, clip_fn, sub, sub_lang, audio_lang, duration, cfg, transcribe=None, vad=None):
+    def __init__(self, clip_fn, sub, sub_lang, audio_lang, duration, cfg, transcribe=None, vad=None, timing_only=False):
         self.clip_fn = clip_fn                    # (start, length) -> float32 samples
         self.sub = sub
         self.cues = sub.speech_cues()
@@ -193,7 +193,7 @@ class Checker:
         self.transcribe = transcribe or (lambda smp, lang: asr.backend.transcribe(smp, cfg.model, language=lang))
         self.vad = vad or asr.backend.vad
         self.windows = []
-        self.text_ok = True if not self.audio_lang else self.audio_lang == sub_lang
+        self.text_ok = False if timing_only else (True if not self.audio_lang else self.audio_lang == sub_lang)
         self.lang_votes = []
 
     def measure(self, t0):

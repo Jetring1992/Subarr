@@ -142,6 +142,38 @@ def extract_sub(path, sub_n, fmt):
             return f.read()
 
 
+def picture_timings(path, sub_n):
+    """When each picture of a PGS/VobSub track is shown: [(start, end)]. No OCR: only packet times.
+
+    PGS shows a picture in one packet and clears it with a small "empty" packet; VobSub packets usually carry
+    their own duration."""
+    try:
+        out = run(["ffprobe", "-v", "error", "-select_streams", f"s:{sub_n}", "-show_entries",
+                   "packet=pts_time,duration_time,size", "-of", "json", path], timeout=600)
+        pk = json.loads(out.stdout or b"{}").get("packets", [])
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return []
+    sets = {}
+    for p in pk:
+        try:
+            t = round(float(p["pts_time"]), 3)
+            d, size = float(p.get("duration_time") or 0), int(p.get("size") or 0)
+        except (KeyError, TypeError, ValueError):
+            continue
+        # some muxers store each PGS segment as its own packet: put a display set back together
+        prev = sets.get(t, (0.0, 0))
+        sets[t] = (max(prev[0], d), prev[1] + size)
+    rows = sorted((t, d, size) for t, (d, size) in sets.items())
+    cues = []
+    for i, (t, dur, size) in enumerate(rows):
+        if size < 100:
+            continue  # a "clear the screen" packet
+        end = t + dur if dur > 0 else (rows[i + 1][0] if i + 1 < len(rows) else t + 3)
+        if 0.2 <= end - t <= 15:
+            cues.append((t, end))
+    return cues
+
+
 def remove_sub_track(path, sub_n, dest):
     """Remux path into dest without subtitle track sub_n. Nothing is re-encoded."""
     r = run(["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-map", "0", "-map", f"-0:s:{sub_n}",

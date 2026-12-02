@@ -60,6 +60,14 @@ eps[5] = os.path.join(SHOW, "Test Show - S01E05.mkv")
 subprocess.run(["ffmpeg", "-v", "error", "-i", os.path.join(build, "episode.mkv"), "-i", emb, "-map", "0", "-map", "1",
                 "-c", "copy", "-metadata:s:s:0", "language=eng", "-y", eps[5]], check=True)
 stem[5] = os.path.splitext(eps[5])[0]
+# E06/E07: Blu-ray picture subtitles (PGS): in sync / 3 s late
+for n, d in ((6, 0.0), (7, 3.0)):
+    ps = os.path.join(build, f"pic{n}.sup")
+    fixtures.pgs([(s + d, e + d, t) for s, e, t in truth if "♪" not in t], ps)
+    eps[n] = os.path.join(SHOW, f"Test Show - S01E0{n}.mkv")
+    subprocess.run(["ffmpeg", "-v", "error", "-copyts", "-i", os.path.join(build, "episode.mkv"), "-i", ps, "-map", "0",
+                    "-map", "1", "-c", "copy", "-metadata:s:s:0", "language=eng", "-y", eps[n]], check=True)
+    stem[n] = os.path.splitext(eps[n])[0]
 
 # ------------------------------------------------------------------ fake Sonarr
 mock = FastAPI()
@@ -199,6 +207,8 @@ with TestClient(app, base_url="http://localhost") as c:
 
     # ---- live
     check(fstat(5)["status"] == "out_of_sync", f"E05 embedded subtitle 1.5s early found -> {fstat(5)['detail']}")
+    check(fstat(6)["status"] in ("in_sync", "trusted"), f"E06 picture subs in sync -> {fstat(6)['status']}: {fstat(6)['detail']}")
+    check(fstat(7)["status"] == "bad", f"E07 picture subs 3s late caught -> {fstat(7)['status']}: {fstat(7)['detail']}")
     c.post("/api/settings", headers=H, json={"dry_run": False, "auto_generate_missing": True,
                                               "remove_bad_embedded": True})
     for n in eps:

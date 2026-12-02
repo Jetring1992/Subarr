@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from . import arr, asr, auth, db, languages, notify, settings
 from .engine import engine
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -41,6 +41,7 @@ STATUS = {
     "in_sync": ("In sync", "ok"),
     "fixed": ("Re-timed", "ok"),
     "generated": ("Generated", "ok"),
+    "trusted": ("Disc subs (trusted)", "ok"),
     "out_of_sync": ("Out of sync", "miss"),
     "bad": ("Can't be fixed", "miss"),
     "missing": ("Missing", "miss"),
@@ -308,7 +309,7 @@ def home():
     return RedirectResponse("/series", 303)
 
 
-BAR_GROUP = {"in_sync": "g", "fixed": "g", "generated": "g", "gen_queued": "b",
+BAR_GROUP = {"in_sync": "g", "fixed": "g", "generated": "g", "trusted": "g", "gen_queued": "b",
              "review": "y", "image_only": "y", "error": "y", "unchecked": "y"}
 STATE_NAMES = {"green": "All good", "red": "Out of sync / missing", "yellow": "Needs a look", "none": "Not checked"}
 
@@ -534,7 +535,7 @@ SETTING_TYPES = {
     "sonarr_url": str, "sonarr_api_key": str, "radarr_url": str, "radarr_api_key": str,
     "auth_method": str, "auth_required": str, "dry_run": bool, "scan_interval_min": int, "path_mappings": str,
     "subtitle_language": str, "monitor_new": bool, "auto_fix": bool, "auto_generate_missing": bool, "auto_generate_bad": bool,
-    "assume_untagged_sidecar": bool, "check_forced": bool, "remove_bad_embedded": bool, "output_tag": str,
+    "assume_untagged_sidecar": bool, "check_forced": bool, "trust_disc_subs": bool, "remove_bad_embedded": bool, "output_tag": str,
     "check_clips": int, "min_clips": int, "clip_seconds": int, "sync_tolerance": float, "skip_edges_sec": int,
     "whisper_device": str, "check_model": str, "generate_model": str, "cpu_threads": int, "quiet_hours": str,
     "check_hours": str, "check_days": list,
