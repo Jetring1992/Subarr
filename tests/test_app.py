@@ -341,6 +341,7 @@ with TestClient(app, base_url="http://localhost") as c:
         r = c.get(p)
         check(r.status_code == 200 and "Subarr" in r.text, f"page {p} renders")
     r = c.get("/item/sonarr/1")
+    check("Check all" in r.text and "sacts" in r.text, "show and season headers have Check all")
     check("Spots checked" in r.text and "Restore original" in r.text, "item page shows checked spots and restore")
     r = c.post("/api/webhook/sonarr", json={"eventType": "Test"})
     check(r.status_code == 401, "webhook needs the API key")

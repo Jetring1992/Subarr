@@ -1,5 +1,11 @@
 {% extends "base.html" %}{% from "_macros.html" import badge, summary %}
 {% block title %}{{ item.title }}{% endblock %}
+{% macro bulkbtns(g, where, small) -%}
+{%- set cls = 'btn sm' if small else 'btn' -%}
+<button class="{{ cls }}" data-post="/api/files/check" data-body='{"app":"{{ app_name }}","ids":{{ g.all|tojson }}}' title="Check every file in {{ where }} again">Check all</button>
+{%- if g.fix %} <button class="{{ cls }} pri" data-post="/api/files/fix" data-body='{"app":"{{ app_name }}","ids":{{ g.fix|tojson }}}' data-confirm="Re-time the {{ g.fix|length }} out-of-sync subtitle(s) in {{ where }}?" title="Re-time the files that are out of sync">Fix all ({{ g.fix|length }})</button>{% endif %}
+{%- if g.gen %} <button class="{{ cls }}" data-post="/api/files/replace" data-body='{"app":"{{ app_name }}","ids":{{ g.gen|tojson }}}' data-confirm="Get new subtitles for the {{ g.gen|length }} file(s) in {{ where }} that are missing one or can't be fixed?{{ ' Bazarr is asked first, then Whisper.' if bazarr_on else '' }} On a CPU generating can take a while." title="Files that are missing a subtitle or can't be fixed{{ ': Bazarr first, then Whisper' if bazarr_on }}">Generate all ({{ g.gen|length }})</button>{% endif %}
+{%- endmacro %}
 {% block content %}
 <div class="hero">
   {% if item.m.has_fanart %}<div class="hero-bg" style="background-image:url('/fanart/{{ app_name }}/{{ item.item_id }}')"></div>{% endif %}
@@ -8,7 +14,7 @@
     <div class="hero-main">
       <div class="hero-top"><h1>{{ item.title }}</h1>
         <div class="hero-actions">
-          <button class="btn acc" data-post="/api/items/check" data-body='{"app":"{{ app_name }}","ids":[{{ item.item_id }}]}'>Check all again</button>
+          {{ bulkbtns(bulk.show, 'this ' ~ ('show' if app_name == 'sonarr' else 'movie'), False) }}
           {% if item.enabled %}<button class="btn" data-post="/api/items/disable" data-body='{"app":"{{ app_name }}","ids":[{{ item.item_id }}]}'><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg> Monitored</button>
           {% else %}<button class="btn pri" data-post="/api/items/enable" data-body='{"app":"{{ app_name }}","ids":[{{ item.item_id }}]}'><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg> Monitor this</button>{% endif %}
         </div>
@@ -23,7 +29,8 @@
 {% for season, files in seasons.items() %}
 <details class="srow" {{ 'open' if loop.first }}>
   <summary><span class="chev"></span><h2>{% if app_name == 'sonarr' %}{{ 'Specials' if season == 0 else 'Season ' ~ season }}{% else %}File{% endif %}</h2>
-    <span class="sub">{{ files|length }} file{{ 's' if files|length != 1 }}</span></summary>
+    <span class="sub">{{ files|length }} file{{ 's' if files|length != 1 }}</span>
+    {% if app_name == 'sonarr' %}<span class="sacts">{{ bulkbtns(bulk[season], ('Specials' if season == 0 else 'Season ' ~ season), True) }}</span>{% endif %}</summary>
   <div class="tablewrap">
   <table>
     <thead><tr>{% if app_name == 'sonarr' %}<th>Episode</th>{% endif %}<th>Status</th><th>What Subarr found</th><th></th></tr></thead>

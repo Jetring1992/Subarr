@@ -33,6 +33,8 @@
         <div class="mh">{{ target }} subtitles</div>
         <a href="{{ base }}&state=" class="{{ 'on' if not state }}">Any</a>
         {% for k, n in state_names.items() %}<a href="{{ base }}&state={{ k }}" class="{{ 'on' if state == k }}"><span class="cdot {{ k }}"></span>{{ n }}</a>{% endfor %}
+        <a href="{{ base }}&state=resync" class="{{ 'on' if state == 'resync' }}"><span class="tri resync"></span>{{ flag_names.resync }}</a>
+        <a href="{{ base }}&state=gen" class="{{ 'on' if state == 'gen' }}"><span class="tri gen"></span>{{ flag_names.gen }}</a>
       </div>
     </details>
   </div>
@@ -45,11 +47,13 @@
 
 <div class="summary-line">
   {% for k in ('green', 'red', 'yellow', 'none') %}<a href="{{ base }}&state={{ k }}" class="{{ 'on' if state == k }}"><span class="cdot {{ k }}"></span>{{ state_names[k] }} {{ states[k] }}</a>{% endfor %}
+  <a href="{{ base }}&state=resync" class="{{ 'on' if state == 'resync' }}"><span class="tri resync"></span>{{ flag_names.resync }} {{ flags.resync }}</a>
+  <a href="{{ base }}&state=gen" class="{{ 'on' if state == 'gen' }}"><span class="tri gen"></span>{{ flag_names.gen }} {{ flags.gen }}</a>
   {% if state %}<a href="{{ base }}&state=">Show all</a>{% endif %}
   <span class="sep"></span>
   {% if stats.bad %}<a href="/queue?tab=out_of_sync" class="o">Out of sync {{ stats.bad }}</a>{% endif %}
   {% if stats.missing %}<a href="/queue?tab=missing" class="o">Missing {{ stats.missing }}</a>{% endif %}
-  {% if stats.generating %}<a href="/queue?tab=generating" class="b">Generating {{ stats.generating }}</a>{% endif %}
+  {% if stats.generating %}<a href="/queue?tab=generating" class="b">Replacing {{ stats.generating }}</a>{% endif %}
   {% if stats.review %}<a href="/queue?tab=review" class="v">Needs review {{ stats.review }}</a>{% endif %}
   <span class="count">{{ items|length }} of {{ total }}</span>
 </div>
@@ -69,7 +73,8 @@
     <div class="img">
       <span class="ph">{{ i.title }}</span>
       {% if i.m.has_poster %}<img src="/poster/{{ app_name }}/{{ i.item_id }}" alt="" loading="lazy">{% endif %}
-      <span class="corner {{ i.state or 'none' }}" aria-label="{{ state_names.get(i.state, 'Not checked') }}"></span>
+      {% if i.n_fix %}<span class="corner resync" title="{{ i.n_fix }} need re-sync"></span>{% else %}<span class="corner {{ i.state or 'none' }}" title="{{ state_names.get(i.state, 'Not checked') }}"></span>{% endif %}
+      {% if i.n_gen %}<span class="corner-l" title="{{ i.n_gen }} need a new subtitle"></span>{% endif %}
       {% if not i.enabled %}<span class="unmon">Unmonitored</span>{% endif %}
       <input type="checkbox" class="sel pcheck" value="{{ i.item_id }}" aria-label="Select {{ i.title }}" tabindex="-1">
     </div>
@@ -91,7 +96,8 @@
     <td><input type="checkbox" class="sel" value="{{ i.item_id }}" aria-label="Select {{ i.title }}"></td>
     <td>{% if i.enabled %}<button class="bm on" data-post="/api/items/disable" data-body='{"app":"{{ app_name }}","ids":[{{ i.item_id }}]}' title="Monitored: click to stop checking" aria-label="Unmonitor {{ i.title }}"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg></button>{% else %}<button class="bm" data-post="/api/items/enable" data-body='{"app":"{{ app_name }}","ids":[{{ i.item_id }}]}' title="Not monitored: click to check this" aria-label="Monitor {{ i.title }}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg></button>{% endif %}</td>
     <td><span class="cdot {{ i.state }}" title="{{ state_names.get(i.state, '') }}"></span><a href="/item/{{ app_name }}/{{ i.item_id }}" style="color:var(--text);font-weight:600">{{ i.title }}</a>
-      <div class="sub">{{ i.year or '' }}{% if i.m.network %} · {{ i.m.network }}{% endif %}{% if not i.enabled %} · unmonitored{% endif %}</div></td>
+      <div class="sub">{{ i.year or '' }}{% if i.m.network %} · {{ i.m.network }}{% endif %}{% if not i.enabled %} · unmonitored{% endif %}</div>
+      {% if i.n_fix %}<span class="flagtag resync"><span class="tri resync"></span>{{ i.n_fix }} re-sync</span>{% endif %}{% if i.n_gen %}<span class="flagtag gen"><span class="tri gen"></span>{{ i.n_gen }} new needed</span>{% endif %}</td>
     <td style="color:#b8bec6">{{ i.file_count }}</td>
     <td><div class="pbar {{ i.state or 'none' }}" title="{{ i.tip }}" style="border-radius:3px">{% for cls, pct in i.bar %}<i class="{{ cls }}" style="width:{{ pct }}%"></i>{% endfor %}</div>
       <div class="sub">{% if i.total %}{{ i.good }}/{{ i.total }}{% endif %}</div></td>

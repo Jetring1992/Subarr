@@ -218,7 +218,7 @@ table.mini{margin-top:6px}table.mini td{padding:4px 8px;border-top:1px solid #22
 .pbar i.g{background:#2fbf71}.pbar i.b{background:#4aa3ff}.pbar i.y{background:#f2c94c}.pbar i.r{background:#eb5757}
 .pinfo{background:#22262c;display:flex;flex-direction:column;align-items:center;gap:4px;padding:7px 6px 9px;text-align:center;font-size:13px;color:#c9ced4}
 .pinfo .mon{color:#fff;font-weight:600}
-.pcheck{display:none;position:absolute;top:8px;left:8px;width:22px;height:22px;accent-color:var(--accent);z-index:2}
+.pcheck{display:none;position:absolute;top:8px;left:8px;width:22px;height:22px;accent-color:var(--accent);z-index:3}
 body.selecting .pcheck{display:block}
 body.selecting .poster{cursor:pointer}
 body.selecting .poster:has(.pcheck:checked) .img{outline:3px solid var(--accent);outline-offset:-3px}
@@ -228,3 +228,14 @@ body.selecting .poster:has(.pcheck:checked) .img{outline:3px solid var(--accent)
 .day span{display:inline-block;min-width:46px;text-align:center;padding:8px 10px;border-radius:8px;border:1px solid var(--line2);background:#0f1114;color:var(--muted);font-size:13px}
 .day input:checked+span{background:var(--acc-bg);border-color:var(--acc-line);color:var(--acc-text);font-weight:600}
 .day input:focus-visible+span{outline:2px solid #7fd8c0}
+
+/* poster triangles: top-right = needs re-sync (orange), top-left = needs a new subtitle (red) */
+.corner.resync{border-right-color:#f2994a}
+.poster .corner-l{position:absolute;top:0;left:0;width:0;height:0;border-style:solid;border-width:34px 34px 0 0;border-color:#eb5757 transparent transparent transparent;z-index:2}
+@media (max-width:700px){.poster .corner-l{border-width:26px 26px 0 0}}
+.tri{display:inline-block;width:0;height:0;border-style:solid;border-width:0 10px 10px 0;margin-right:6px;vertical-align:middle}
+.tri.resync{border-color:transparent #f2994a transparent transparent}
+.tri.gen{border-width:10px 10px 0 0;border-color:#eb5757 transparent transparent transparent}
+.flagtag{display:inline-flex;align-items:center;font-size:12px;margin:4px 8px 0 0;color:var(--muted)}
+.flagtag.resync{color:#f2b27a}.flagtag.gen{color:#f08a8a}
+.srow summary .sacts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}

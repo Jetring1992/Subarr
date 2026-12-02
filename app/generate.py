@@ -46,8 +46,10 @@ def build_cues(words, max_chars=42, max_dur=6.0, gap=0.7, min_dur=1.0):
             continue
         if cur:
             text_len = len("".join(x.text for x in cur).strip()) + len(w.text)
+            joined = re.sub(r"\s+", " ", ("".join(x.text for x in cur) + w.text).strip())
+            too_wide = text_len > max_chars and max(map(len, wrap(joined, max_chars).split("\n"))) > max_chars
             if (w.start - cur[-1].end >= gap or w.end - cur[0].start > max_dur or text_len > 2 * max_chars - 6 or
-                    (SENTENCE_END.search(cur[-1].text.strip()) and text_len > max_chars * 0.6)):
+                    too_wide or (SENTENCE_END.search(cur[-1].text.strip()) and text_len > max_chars * 0.6)):
                 flush()
         cur.append(w)
     flush()

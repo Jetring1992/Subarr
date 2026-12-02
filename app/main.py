@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from . import arr, asr, auth, bazarr, db, languages, notify, settings
 from .engine import engine
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -55,6 +55,9 @@ STATUS = {
     "unchecked": ("Not checked", "off"),
     "ignored": ("Left alone", "off"),
 }
+RESYNC = ("out_of_sync",)                      # Fix all: re-time these
+NEEDS_NEW = ("bad", "missing", "image_only")    # Generate all: these need a new subtitle
+
 TABS = {
     "out_of_sync": ("Out of sync", ("out_of_sync", "bad")),
     "missing": ("Missing", ("missing",)),
@@ -318,6 +321,7 @@ BAR_GROUP = {"in_sync": "g", "fixed": "g", "generated": "g", "trusted": "g", "re
              "bazarr_queued": "b", "bazarr_wait": "b",
              "review": "y", "image_only": "y", "error": "y", "unchecked": "y"}
 STATE_NAMES = {"green": "All good", "red": "Out of sync / missing", "yellow": "Needs a look", "none": "Not checked"}
+FLAG_NAMES = {"resync": "Needs re-sync", "gen": "Needs a new subtitle"}
 
 
 def library(request, app_name, page_title):
@@ -332,8 +336,17 @@ def library(request, app_name, page_title):
     states = {k: sum(1 for i in items if i["state"] == k) for k in STATE_NAMES}
     if q:
         items = [i for i in items if q in (i["title"] or "").lower()]
+    for i in items:
+        sm = db.jload(i["summary"], {}) or {}
+        i["n_fix"] = sum(sm.get(k, 0) for k in RESYNC) if i["enabled"] else 0
+        i["n_gen"] = sum(sm.get(k, 0) for k in NEEDS_NEW) if i["enabled"] else 0
+    flags = {"resync": sum(1 for i in items if i["n_fix"]), "gen": sum(1 for i in items if i["n_gen"])}
     if state in states:
         items = [i for i in items if i["state"] == state]
+    elif state == "resync":
+        items = [i for i in items if i["n_fix"]]
+    elif state == "gen":
+        items = [i for i in items if i["n_gen"]]
     if show == "monitored":
         items = [i for i in items if i["enabled"]]
     elif show == "unmonitored":
@@ -361,7 +374,7 @@ def library(request, app_name, page_title):
                             ("generating", ("gen_queued", "bazarr_queued", "bazarr_wait")), ("review", ("review", "image_only", "error")))}
     resp = render(request, "library.html", app_name=app_name, page_title=page_title, items=items[:3000],
                   total=total, q=q, state=state, show=show, view=view, states=states, stats=stats,
-                  state_names=STATE_NAMES)
+                  state_names=STATE_NAMES, flags=flags, flag_names=FLAG_NAMES)
     if qp.get("view"):
         resp.set_cookie("subarr_view", view, samesite="lax", max_age=365 * 86400)
     return resp
@@ -394,8 +407,15 @@ def item_page(request: Request, app_name: str, item_id: int):
         f["src"] = db.jload(f["source"], {}) or {}
         f["change"] = changes.get(f["file_id"])
         seasons.setdefault(f["season"] if app_name == "sonarr" else 0, []).append(f)
+
+    def groups(fs):
+        return {"all": [f["file_id"] for f in fs],
+                "fix": [f["file_id"] for f in fs if f["status"] in RESYNC],
+                "gen": [f["file_id"] for f in fs if f["status"] in NEEDS_NEW]}
+    bulk = {k: groups(v) for k, v in seasons.items()}
+    bulk["show"] = groups(files)
     log = db.q("SELECT * FROM activity WHERE app=? AND item_id=? ORDER BY id DESC LIMIT 30", (app_name, item_id))
-    return render(request, "item.html", item=item, app_name=app_name, seasons=seasons, log=log,
+    return render(request, "item.html", item=item, app_name=app_name, seasons=seasons, log=log, bulk=bulk,
                   s=item["s"] if "s" in item else db.jload(item["summary"], {}) or {})
 
 
@@ -509,7 +529,7 @@ async def api_files(request: Request, action: str):
     if not app_name or not ids:
         return JSONResponse({"error": "nothing selected"}, 400)
     dry = settings.get("dry_run")
-    if action in ("fix", "generate", "bazarr") and dry:
+    if action in ("fix", "generate", "bazarr", "replace") and dry:
         return JSONResponse({"error": "Dry run is on. Turn it off in Settings to let Subarr change files."}, 400)
     for fid in ids:
         if action == "check":
@@ -521,6 +541,12 @@ async def api_files(request: Request, action: str):
             db.x("UPDATE files SET status='gen_queued', detail='Queued for generation.' WHERE app=? AND file_id=?",
                  (app_name, fid))
             engine.enqueue("generate_now", app_name, fid)
+        elif action == "replace":
+            f = db.q1("SELECT f.status, f.label, i.title FROM files f JOIN items i ON i.app=f.app AND "
+                      "i.item_id=f.item_id WHERE f.app=? AND f.file_id=?", (app_name, fid))
+            if f and f["status"] in NEEDS_NEW:
+                engine.replace(app_name, fid, f"{f['title']} {f['label'] if app_name == 'sonarr' else ''}".strip(),
+                               "you asked for it", manual=True, missing=f["status"] == "missing")
         elif action == "bazarr":
             if not bazarr.Bazarr().configured:
                 return JSONResponse({"error": "Connect Bazarr in Settings first."}, 400)
