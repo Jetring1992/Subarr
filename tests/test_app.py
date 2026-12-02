@@ -100,6 +100,70 @@ def m_files(seriesId: int):
 
 
 os.environ["SUBARR_SEARCH_ROOTS"] = MEDIA  # where Subarr looks for the share (normally: everything mounted)
+# ------------------------------------------------------------------ fake Bazarr (same API as Bazarr 1.6)
+from fastapi import Form  # noqa: E402
+B = {"history": [], "blacklist": set(), "downloads": 0}
+BAZARR_CANDS = {   # episode 14 (E04): a wrong one that scores higher, and the right one
+    14: [{"provider": "opensubtitlescom", "subtitle": "bad-1", "score": 95, "language": "en", "forced": "False",
+          "hearing_impaired": "False", "url": "https://x/bad", "release_info": ["Bad.Release"], "matches": []},
+         {"provider": "subdl", "subtitle": "good-1", "score": 80, "language": "en", "forced": "False",
+          "hearing_impaired": "False", "url": "https://x/good", "release_info": ["Good.Release"], "matches": []}]}
+
+
+def bz_text(sid):
+    rows = [(s, e + .3, t) for s, e, t in (other if sid.startswith("bad") else script)]
+    return fixtures.srt(rows)
+
+
+def bz_write(ep, cand):
+    n = ep - 10
+    local_path = stem[n] + ".en.srt"
+    with open(local_path, "w") as fh:
+        fh.write(bz_text(cand["subtitle"]))
+    B["downloads"] += 1
+    B["history"].append({"sonarrEpisodeId": ep, "provider": cand["provider"], "subs_id": cand["subtitle"],
+                         "subtitles_path": "/tv/Test Show/Season 01/" + os.path.basename(local_path),
+                         "language": {"code2": "en", "name": "English"}, "blacklisted": False})
+
+
+@mock.get("/bazarr/api/system/status")
+def b_status():
+    return {"data": {"bazarr_version": "1.6.2"}}
+
+
+@mock.get("/bazarr/api/providers/episodes")
+def b_search(episodeid: int):
+    return {"data": BAZARR_CANDS.get(episodeid, [])}
+
+
+@mock.post("/bazarr/api/providers/episodes")
+def b_download(seriesid: int = Form(), episodeid: int = Form(), provider: str = Form(), subtitle: str = Form(),
+               hi: str = Form(), forced: str = Form(), original_format: str = Form()):
+    cand = next(c for c in BAZARR_CANDS[episodeid] if c["subtitle"] == subtitle)
+    bz_write(episodeid, cand)
+    return None
+
+
+@mock.get("/bazarr/api/episodes/history")
+def b_history(episodeid: int, length: int = -1):
+    return {"data": [dict(h, blacklisted=h["subs_id"] in B["blacklist"]) for h in B["history"]
+                     if h["sonarrEpisodeId"] == episodeid]}
+
+
+@mock.post("/bazarr/api/episodes/blacklist")
+def b_blacklist(seriesid: int = Form(), episodeid: int = Form(), provider: str = Form(), subs_id: str = Form(),
+                language: str = Form(), subtitles_path: str = Form()):
+    B["blacklist"].add(subs_id)
+    local_path = subtitles_path.replace("/tv/", MEDIA + "/tv/", 1)
+    if os.path.isfile(local_path):
+        os.remove(local_path)
+    # like Bazarr: search again right away and take the best one that isn't blacklisted
+    nxt = next((c for c in BAZARR_CANDS.get(episodeid, []) if c["subtitle"] not in B["blacklist"]), None)
+    if nxt:
+        bz_write(episodeid, nxt)
+    return None
+
+
 PORT = 18990
 threading.Thread(target=lambda: uvicorn.run(mock, host="127.0.0.1", port=PORT, log_level="error"), daemon=True).start()
 time.sleep(1.5)
@@ -209,8 +273,12 @@ with TestClient(app, base_url="http://localhost") as c:
     check(fstat(5)["status"] == "out_of_sync", f"E05 embedded subtitle 1.5s early found -> {fstat(5)['detail']}")
     check(fstat(6)["status"] in ("in_sync", "trusted"), f"E06 picture subs in sync -> {fstat(6)['status']}: {fstat(6)['detail']}")
     check(fstat(7)["status"] == "bad", f"E07 picture subs 3s late caught -> {fstat(7)['status']}: {fstat(7)['detail']}")
+    check(c.post("/api/settings/test/bazarr", headers=H, json={"url": f"http://127.0.0.1:{PORT}/bazarr",
+                                                                "api_key": "bk"}).json().get("version") == "1.6.2",
+          "Bazarr connection test")
     c.post("/api/settings", headers=H, json={"dry_run": False, "auto_generate_missing": True,
-                                              "remove_bad_embedded": True})
+                                              "remove_bad_embedded": True, "bazarr_url": f"http://127.0.0.1:{PORT}/bazarr",
+                                              "bazarr_api_key": "bk"})
     for n in eps:
         c.post("/api/files/check", headers=H, json={"app": "sonarr", "ids": [100 + n]})
     drain()
@@ -225,8 +293,14 @@ with TestClient(app, base_url="http://localhost") as c:
     check(os.path.isdir(bdir) and any(x.endswith("S01E02.en.srt") for x in os.listdir(bdir)), "E02 original kept in .subarr-backup")
     check(fstat(3)["status"] == "generated" and os.path.isfile(stem[3] + ".en.srt"),
           f"E03 subtitle generated -> {fstat(3)['detail']}")
-    check(fstat(4)["status"] == "generated" and os.path.isfile(stem[4] + ".en.srt") and not os.path.isfile(stem[4] + ".srt"),
-          "E04 replaced: new .en.srt written, wrong untagged .srt moved to backup")
+    f4 = fstat(4)
+    check(f4["status"] == "replaced", f"E04 wrong subtitle replaced via Bazarr -> {f4['status']}: {f4['detail']}")
+    got = subs.load(stem[4] + ".en.srt") if os.path.isfile(stem[4] + ".en.srt") else None
+    check(got and got.cues[5].text == truth[5][2] and not os.path.isfile(stem[4] + ".srt"),
+          "E04 now has Bazarr's right subtitle; the wrong untagged .srt is gone (kept in backup)")
+    check("bad-1" in B["blacklist"] and B["downloads"] == 2,
+          "E04 Bazarr's higher-scoring wrong pick was blacklisted, its next pick checked and kept")
+    check(fstat(3)["status"] == "generated", "E03: nothing on Bazarr, so Whisper generated one")
     from app import media
     check(fstat(5)["status"] == "fixed" and os.path.isfile(stem[5] + ".en.srt"),
           f"E05 embedded track re-timed into a .en.srt -> {fstat(5)['detail']}")
@@ -246,6 +320,21 @@ with TestClient(app, base_url="http://localhost") as c:
     drain()
     check(open(stem[2] + ".en.srt").read() == ORIG2 and fstat(2)["status"] == "ignored",
           "Restore puts the original back and leaves the file alone")
+
+    # ---- Restore undoes a Bazarr replacement: the original (wrong) untagged file comes back
+    ch4 = db.q1("SELECT * FROM changes WHERE file_id=104 AND kind='bazarr' AND status='active'")
+    c.post(f"/api/changes/{ch4['id']}/restore", headers=H, json={})
+    drain()
+    check(os.path.isfile(stem[4] + ".srt") and not os.path.isfile(stem[4] + ".en.srt"),
+          "Restore puts the original subtitle back and removes Bazarr's")
+
+    # ---- daily limit: no more downloads today -> waits
+    c.post("/api/settings", headers=H, json={"bazarr_daily_limit": 1})
+    c.post("/api/files/bazarr", headers=H, json={"app": "sonarr", "ids": [104]})
+    drain()
+    check(fstat(4)["status"] == "bazarr_wait", f"daily limit reached -> waits for tomorrow: {fstat(4)['detail']}")
+    check(os.path.isfile(stem[4] + ".srt"), "while waiting, the file is left as it was")
+    c.post("/api/settings", headers=H, json={"bazarr_daily_limit": 20})
 
     # ---- pages
     for p in ("/series", "/movies", "/item/sonarr/1", "/queue", "/queue?tab=fixed", "/activity", "/settings"):

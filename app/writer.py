@@ -36,6 +36,21 @@ def backup(path):
     return dest
 
 
+def keep_copy(path):
+    """Copy a file into the backup folder (for when something else is about to delete it)."""
+    folder = os.path.join(os.path.dirname(path), BACKUP_DIR)
+    os.makedirs(folder, exist_ok=True)
+    dest = os.path.join(folder, f"{time.strftime('%Y%m%d-%H%M%S')}.{os.path.basename(path)}")
+    shutil.copy2(path, dest)
+    return dest
+
+
+def record(app, item_id, file_id, kind, path, moved, extra=None):
+    """Log a change made outside save() so Restore can undo it."""
+    return db.x("INSERT INTO changes (ts, app, item_id, file_id, kind, path, backup_path, extra) VALUES (?,?,?,?,?,?,?,?)",
+                (time.time(), app, item_id, file_id, kind, path, None, json.dumps({**(extra or {}), "moved": moved})))
+
+
 def write_text(path, text):
     tmp = path + ".subarr-tmp"
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:

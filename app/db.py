@@ -31,7 +31,11 @@ CREATE TABLE IF NOT EXISTS activity (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, app TEXT, item_id INTEGER,
   file_id INTEGER, kind TEXT, title TEXT, message TEXT);
 CREATE INDEX IF NOT EXISTS activity_item ON activity(app, item_id);
+CREATE TABLE IF NOT EXISTS bazarr_tried (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, app TEXT, file_id INTEGER, key TEXT, what TEXT);
+CREATE INDEX IF NOT EXISTS bazarr_tried_file ON bazarr_tried(app, file_id);
 """
+MIGRATIONS = ["ALTER TABLE files ADD COLUMN ep_ids TEXT"]
 
 _lock = threading.RLock()
 _conn = None
@@ -45,6 +49,11 @@ def conn():
         _conn.row_factory = sqlite3.Row
         _conn.execute("PRAGMA journal_mode=WAL")
         _conn.executescript(SCHEMA)
+        for m in MIGRATIONS:
+            try:
+                _conn.execute(m)
+            except sqlite3.OperationalError:
+                pass  # already done
         _conn.commit()
     return _conn
 

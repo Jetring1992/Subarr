@@ -24,7 +24,7 @@
       <a href="/queue?tab=out_of_sync" class="{{ 'on' if path.startswith('/queue') }}">Out of sync {% if counts.tab_out_of_sync %}<span class="pill o">{{ counts.tab_out_of_sync }}</span>{% endif %}</a>
       <a href="/queue?tab=missing" class="sub">Missing {% if counts.tab_missing %}<span class="pill o">{{ counts.tab_missing }}</span>{% endif %}</a>
       <a href="/queue?tab=review" class="sub">Needs review {% if counts.tab_review %}<span class="pill v">{{ counts.tab_review }}</span>{% endif %}</a>
-      <a href="/queue?tab=generating" class="sub">Generating {% if counts.tab_generating %}<span class="pill b">{{ counts.tab_generating }}</span>{% endif %}</a>
+      <a href="/queue?tab=generating" class="sub">Replacing {% if counts.tab_generating %}<span class="pill b">{{ counts.tab_generating }}</span>{% endif %}</a>
       <a href="/queue?tab=fixed" class="sub">Fixed {% if counts.tab_fixed %}<span class="pill n">{{ counts.tab_fixed }}</span>{% endif %}</a>
       <a href="/activity" class="{{ 'on' if path.startswith('/activity') }}">Activity</a>
       <a href="/settings" class="{{ 'on' if path.startswith('/settings') }}">Settings</a>
@@ -32,6 +32,7 @@
     <div class="sidebox">
       <div><span>Sonarr</span>{% if apps.sonarr %}<span class="g">● Connected</span>{% else %}<a href="/settings">Set up</a>{% endif %}</div>
       <div><span>Radarr</span>{% if apps.radarr %}<span class="g">● Connected</span>{% else %}<a href="/settings">Set up</a>{% endif %}</div>
+      <div><span>Bazarr</span>{% if bazarr_on %}<span class="g">● Connected</span>{% else %}<a href="/settings">Set up</a>{% endif %}</div>
       <div><span>Language</span><span>{{ target }}</span></div>
       <div><span>Next scan</span><span>{{ next_scan|ago if next_scan else 'soon' }}</span></div>
       <div><span>Worker</span>{% if paused %}<button class="btn sm" data-post="/api/pause" data-body='{"paused": false}'>Resume</button>{% else %}<button class="btn sm" data-post="/api/pause" data-body='{"paused": true}'>Pause</button>{% endif %}</div>

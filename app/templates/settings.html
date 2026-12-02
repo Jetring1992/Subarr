@@ -20,6 +20,10 @@
   {{ inp('radarr_url', 'URL', ph='http://radarr:7878') }}
   {{ inp('radarr_api_key', 'API key', 'password') }}
   <button type="button" class="btn sm" data-test="radarr">Test</button>
+  <h2 style="margin-top:18px">Bazarr</h2>
+  {{ inp('bazarr_url', 'URL', ph='http://bazarr:6767') }}
+  {{ inp('bazarr_api_key', 'API key', 'password', 'Bazarr → Settings → General → Security.') }}
+  <button type="button" class="btn sm" data-test="bazarr">Test</button>
   <label class="field" style="margin-top:12px">Path mappings (one per line: path in Sonarr=path in Subarr)
     <textarea class="input" name="path_mappings" placeholder="/tv=/media/tv">{{ s.path_mappings }}</textarea></label>
 </div>
@@ -31,6 +35,9 @@
   {{ tog('dry_run', 'Dry run', 'Check and report only. Nothing is written until you turn this off.') }}
   {{ tog('auto_fix', 'Re-time out-of-sync subtitles automatically', 'Shifts, stretches or splits the timing, then re-checks it at new spots before saving.') }}
   {{ tog('auto_generate_bad', "Generate a new subtitle when one can't be fixed", 'Wrong episode, wrong language, or a timing mess. The old one is kept in the backup folder.') }}
+  {{ tog('bazarr_replace', 'Ask Bazarr for a better subtitle first', "Before generating, try Bazarr's other subtitles for the file, checking each one. A bad one Bazarr downloaded is blacklisted there so it never comes back.") }}
+  {{ inp('bazarr_candidates', 'Bazarr downloads to try per file', 'number') }}
+  {{ inp('bazarr_daily_limit', 'Bazarr downloads per day (all files)', 'number', 'Subtitle sites limit free accounts (OpenSubtitles: about 20 a day). When the limit is reached, Subarr waits until tomorrow.') }}
   {{ tog('auto_generate_missing', 'Generate subtitles for files that have none', 'Uses the full Whisper model on the whole file. Slow on a CPU: consider setting a Schedule.') }}
   {{ tog('assume_untagged_sidecar', 'Treat subtitle files with no language in the name as your language') }}
   {{ tog('trust_disc_subs', 'Trust disc subtitles (PGS / VobSub)', "Picture subtitles from Blu-ray/DVD count as good unless the quick timing check shows they're clearly off. Off: they go to Needs review.") }}

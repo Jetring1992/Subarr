@@ -49,7 +49,8 @@
         {% set ids = '{"app":"' ~ app_name ~ '","ids":[' ~ f.file_id ~ ']}' %}
         <button class="btn sm" data-post="/api/files/check" data-body='{{ ids }}'>Check</button>
         {% if f.status == 'out_of_sync' %}<button class="btn sm pri" data-post="/api/files/fix" data-body='{{ ids }}'>Fix</button>{% endif %}
-        {% if f.status in ('bad','missing','image_only','review','out_of_sync','in_sync','trusted') %}<button class="btn sm" data-post="/api/files/generate" data-body='{{ ids }}' data-confirm="Generate a new subtitle with Whisper? On a CPU this can take a while.">Generate</button>{% endif %}
+        {% if bazarr_on and f.status in ('bad','missing','image_only','review','out_of_sync','trusted') %}<button class="btn sm" data-post="/api/files/bazarr" data-body='{{ ids }}' title="Ask Bazarr for another subtitle and check each one">Try Bazarr</button>{% endif %}
+        {% if f.status in ('bad','missing','image_only','review','out_of_sync','in_sync','trusted','replaced') %}<button class="btn sm" data-post="/api/files/generate" data-body='{{ ids }}' data-confirm="Generate a new subtitle with Whisper? On a CPU this can take a while.">Generate</button>{% endif %}
         {% if f.change %}<button class="btn sm danger" data-post="/api/changes/{{ f.change.id }}/restore" data-confirm="Put the original subtitle back?">Restore original</button>{% endif %}
         {% if f.status not in ('ignored',) %}<button class="btn sm" data-post="/api/files/ignore" data-body='{{ ids }}' title="Leave this file alone">Ignore</button>{% endif %}
       </td>

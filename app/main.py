@@ -13,10 +13,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import arr, asr, auth, db, languages, notify, settings
+from . import arr, asr, auth, bazarr, db, languages, notify, settings
 from .engine import engine
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -42,6 +42,9 @@ STATUS = {
     "fixed": ("Re-timed", "ok"),
     "generated": ("Generated", "ok"),
     "trusted": ("Disc subs (trusted)", "ok"),
+    "replaced": ("Replaced via Bazarr", "ok"),
+    "bazarr_queued": ("Asking Bazarr…", "rep"),
+    "bazarr_wait": ("Waiting for Bazarr", "rep"),
     "out_of_sync": ("Out of sync", "miss"),
     "bad": ("Can't be fixed", "miss"),
     "missing": ("Missing", "miss"),
@@ -56,8 +59,8 @@ TABS = {
     "out_of_sync": ("Out of sync", ("out_of_sync", "bad")),
     "missing": ("Missing", ("missing",)),
     "review": ("Needs review", ("review", "image_only", "error")),
-    "generating": ("Generating", ("gen_queued",)),
-    "fixed": ("Fixed", ("fixed", "generated")),
+    "generating": ("Replacing", ("gen_queued", "bazarr_queued", "bazarr_wait")),
+    "fixed": ("Fixed", ("fixed", "generated", "replaced")),
 }
 
 
@@ -160,7 +163,8 @@ async def crash_page(request: Request, exc: Exception):
 def counts():
     c = {r["status"]: r["n"] for r in db.q(
         "SELECT f.status, COUNT(*) n FROM files f JOIN items i ON i.app=f.app AND i.item_id=f.item_id "
-        "WHERE i.enabled=1 OR f.status IN ('fixed','generated','gen_queued') GROUP BY f.status")}
+        "WHERE i.enabled=1 OR f.status IN ('fixed','generated','gen_queued','replaced','bazarr_queued','bazarr_wait') "
+        "GROUP BY f.status")}
     for tab, (_, sts) in TABS.items():
         c["tab_" + tab] = sum(c.get(s, 0) for s in sts)
     c["series"] = (db.q1("SELECT COUNT(*) n FROM items WHERE app='sonarr'") or {}).get("n", 0)
@@ -191,6 +195,7 @@ def render(request, name, **ctx):
         "csrf": request.state.csrf,
         "dry_run": settings.get("dry_run"),
         "apps": {a: arr.client(a).configured for a in ("sonarr", "radarr")},
+        "bazarr_on": bazarr.Bazarr().configured,
         "next_scan": engine.next_full_scan,
         "busy": engine.current is not None,
         "current": job_label(engine.current),
@@ -309,7 +314,8 @@ def home():
     return RedirectResponse("/series", 303)
 
 
-BAR_GROUP = {"in_sync": "g", "fixed": "g", "generated": "g", "trusted": "g", "gen_queued": "b",
+BAR_GROUP = {"in_sync": "g", "fixed": "g", "generated": "g", "trusted": "g", "replaced": "g", "gen_queued": "b",
+             "bazarr_queued": "b", "bazarr_wait": "b",
              "review": "y", "image_only": "y", "error": "y", "unchecked": "y"}
 STATE_NAMES = {"green": "All good", "red": "Out of sync / missing", "yellow": "Needs a look", "none": "Not checked"}
 
@@ -352,7 +358,7 @@ def library(request, app_name, page_title):
     stats = {k: sum(c for i in db.q("SELECT summary FROM items WHERE app=? AND enabled=1", (app_name,))
                     for kk, c in (db.jload(i["summary"], {}) or {}).items() if kk in sts)
              for k, sts in (("bad", ("out_of_sync", "bad")), ("missing", ("missing",)),
-                            ("generating", ("gen_queued",)), ("review", ("review", "image_only", "error")))}
+                            ("generating", ("gen_queued", "bazarr_queued", "bazarr_wait")), ("review", ("review", "image_only", "error")))}
     resp = render(request, "library.html", app_name=app_name, page_title=page_title, items=items[:3000],
                   total=total, q=q, state=state, show=show, view=view, states=states, stats=stats,
                   state_names=STATE_NAMES)
@@ -401,7 +407,8 @@ def queue_page(request: Request):
     sts = TABS[tab][1]
     rows = db.q(f"SELECT f.*, i.title FROM files f JOIN items i ON i.app=f.app AND i.item_id=f.item_id "
                 f"WHERE f.status IN ({','.join('?' * len(sts))}) AND (i.enabled=1 OR f.status IN "
-                f"('fixed','generated','gen_queued')) ORDER BY f.updated_at DESC LIMIT 1000", sts)
+                f"('fixed','generated','gen_queued','replaced','bazarr_queued','bazarr_wait')) "
+                f"ORDER BY f.updated_at DESC LIMIT 1000", sts)
     for r in rows:
         r["v"] = db.jload(r["verdict"], {}) or {}
     return render(request, "queue.html", tab=tab, rows=rows)
@@ -502,7 +509,7 @@ async def api_files(request: Request, action: str):
     if not app_name or not ids:
         return JSONResponse({"error": "nothing selected"}, 400)
     dry = settings.get("dry_run")
-    if action in ("fix", "generate") and dry:
+    if action in ("fix", "generate", "bazarr") and dry:
         return JSONResponse({"error": "Dry run is on. Turn it off in Settings to let Subarr change files."}, 400)
     for fid in ids:
         if action == "check":
@@ -514,6 +521,12 @@ async def api_files(request: Request, action: str):
             db.x("UPDATE files SET status='gen_queued', detail='Queued for generation.' WHERE app=? AND file_id=?",
                  (app_name, fid))
             engine.enqueue("generate_now", app_name, fid)
+        elif action == "bazarr":
+            if not bazarr.Bazarr().configured:
+                return JSONResponse({"error": "Connect Bazarr in Settings first."}, 400)
+            db.x("UPDATE files SET status='bazarr_queued', detail='Asking Bazarr for a better subtitle.' "
+                 "WHERE app=? AND file_id=?", (app_name, fid))
+            engine.enqueue("bazarr_now", app_name, fid, False)
         elif action == "ignore":
             db.x("UPDATE files SET status='ignored', detail='Left alone by you. Press Check to look at it again.' "
                  "WHERE app=? AND file_id=?", (app_name, fid))
@@ -539,10 +552,12 @@ SETTING_TYPES = {
     "check_clips": int, "min_clips": int, "clip_seconds": int, "sync_tolerance": float, "skip_edges_sec": int,
     "whisper_device": str, "check_model": str, "generate_model": str, "cpu_threads": int, "quiet_hours": str,
     "check_hours": str, "check_days": list,
-    "max_line_chars": int, "backup_days": int, "notify_urls": str, "notify_events": list,
+    "max_line_chars": int, "backup_days": int,
+    "bazarr_url": str, "bazarr_api_key": str, "bazarr_replace": bool, "bazarr_candidates": int,
+    "bazarr_daily_limit": int, "notify_urls": str, "notify_events": list,
     "plex_url": str, "plex_token": str, "plex_path_mappings": str, "jellyfin_url": str, "jellyfin_api_key": str,
 }
-LIMITS = {"scan_interval_min": (15, 10080), "check_clips": (3, 10), "min_clips": (2, 8), "clip_seconds": (15, 60),
+LIMITS = {"bazarr_candidates": (1, 10), "bazarr_daily_limit": (1, 1000), "scan_interval_min": (15, 10080), "check_clips": (3, 10), "min_clips": (2, 8), "clip_seconds": (15, 60),
           "skip_edges_sec": (0, 600), "cpu_threads": (0, 64), "max_line_chars": (20, 80), "backup_days": (1, 365)}
 
 
@@ -608,6 +623,17 @@ async def api_credentials(request: Request):
 
 @app.post("/api/settings/test/{app_name}")
 async def api_test(request: Request, app_name: str):
+    if app_name == "bazarr":
+        data = await body(request)
+        url = str(data.get("url") or settings.get("bazarr_url") or "")
+        key = data.get("api_key")
+        if not key or str(key).startswith("•"):
+            key = settings.get("bazarr_api_key")
+        try:
+            st = bazarr.Bazarr(url, key).status() or {}
+            return {"ok": True, "version": st.get("bazarr_version", "?")}
+        except bazarr.BazarrError as e:
+            return JSONResponse({"ok": False, "error": str(e)}, 400)
     if app_name not in ("sonarr", "radarr"):
         return JSONResponse({"error": "bad app"}, 400)
     data = await body(request)

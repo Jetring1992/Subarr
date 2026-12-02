@@ -12,12 +12,12 @@ import threading
 import time
 from datetime import datetime
 
-from . import arr, asr, db, generate, languages, media, notify, pathfind, plex, settings, subs, sync, writer
+from . import arr, asr, bazarr, db, generate, languages, media, notify, pathfind, plex, settings, subs, sync, writer
 
 log = logging.getLogger("subarr.engine")
 DAY = 86400
 
-OK_STATES = ("in_sync", "fixed", "generated", "trusted")
+OK_STATES = ("in_sync", "fixed", "generated", "trusted", "replaced")
 BAD_STATES = ("out_of_sync", "bad", "missing")
 UNSURE_STATES = ("review", "image_only", "error")
 
@@ -79,7 +79,7 @@ class Engine:
         threading.Thread(target=self._worker, daemon=True, name="subarr-worker").start()
         threading.Thread(target=self._scheduler, daemon=True, name="subarr-scheduler").start()
 
-    URGENT = ("restore", "fix_now", "check_now", "generate_now", "sync_item")
+    URGENT = ("restore", "fix_now", "check_now", "generate_now", "sync_item", "bazarr_now")
     SYNC = ("full_scan",)               # talking to Sonarr/Radarr is cheap: not limited by the schedule
     HEAVY = ("generate",)
 
@@ -140,6 +140,10 @@ class Engine:
             self.enqueue("generate", r["app"], r["file_id"])
         while True:
             try:
+                waiting = db.q("SELECT app, file_id FROM files WHERE status IN ('bazarr_queued','bazarr_wait')")
+                if waiting and self.bazarr_downloads_today() < int(settings.get("bazarr_daily_limit") or 20):
+                    for r in waiting:
+                        self.enqueue("bazarr", r["app"], r["file_id"], bool(settings.get("auto_generate_bad")))
                 interval = max(15, int(settings.get("scan_interval_min") or 360)) * 60
                 if now() >= self.next_full_scan:
                     self.next_full_scan = now() + interval
@@ -217,13 +221,14 @@ class Engine:
             season = fe[0].get("seasonNumber") if fe else f.get("seasonNumber")
             episode = min((e.get("episodeNumber", 0) for e in fe), default=0)
             row = db.q1("SELECT * FROM files WHERE app=? AND file_id=?", (app, fid))
-            db.x("INSERT INTO files (app, file_id, item_id, label, season, episode, path, size, audio, arr_subs, updated_at) "
-                 "VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(app, file_id) DO UPDATE SET label=excluded.label, "
+            ep_ids = json.dumps(sorted(e["id"] for e in fe if e.get("id")))
+            db.x("INSERT INTO files (app, file_id, item_id, label, season, episode, path, size, audio, arr_subs, updated_at, ep_ids) "
+                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(app, file_id) DO UPDATE SET label=excluded.label, "
                  "season=excluded.season, episode=excluded.episode, path=excluded.path, size=excluded.size, "
-                 "audio=excluded.audio, arr_subs=excluded.arr_subs",
+                 "audio=excluded.audio, arr_subs=excluded.arr_subs, ep_ids=excluded.ep_ids",
                  (app, fid, item_id, label, season, episode, f.get("path"), f.get("size"),
-                  mi.get("audioLanguages") or "", mi.get("subtitles") or "", now()))
-            if item["enabled"] and (not row or row["status"] not in ("ignored", "gen_queued")):
+                  mi.get("audioLanguages") or "", mi.get("subtitles") or "", now(), ep_ids))
+            if item["enabled"] and (not row or row["status"] not in ("ignored", "gen_queued", "bazarr_queued", "bazarr_wait")):
                 sig = local_sig(settings.map_path(f.get("path")))
                 if sig is None:
                     if not row or row["status"] != "error":
@@ -327,7 +332,7 @@ class Engine:
             self._set(app, file_id, status="missing", detail=f"No {lname} subtitle.", source=None, verdict=None,
                       sig=sig, last_check=now())
             if settings.get("auto_generate_missing") or manual:
-                self.queue_generation(app, file_id, name, f"no {lname} subtitle", manual)
+                self.replace(app, file_id, name, f"no {lname} subtitle", manual, missing=True)
             return self.refresh_item(app, f["item_id"])
         if src["kind"] == "image":
             self.check_picture(app, f, name, local, sig, src, ch, manual)
@@ -369,10 +374,10 @@ class Engine:
         elif v["kind"] in sync.FIXABLE:
             msg = (f"Picture subtitles ({kind}) are out of sync: {v['detail']} They're images, so Subarr can't "
                    "re-time them; Generate makes a text subtitle instead.")
-            auto = settings.get("auto_generate_bad") and not settings.get("dry_run")
-            self._set(app, file_id, status="bad", detail=msg + (" A new one is queued." if auto else ""), **store)
+            auto = self.will_replace() and not settings.get("dry_run")
+            self._set(app, file_id, status="bad", detail=msg + (" A replacement is queued." if auto else ""), **store)
             if auto:
-                self.queue_generation(app, file_id, name, "the picture subtitles are out of sync", manual)
+                self.replace(app, file_id, name, "the picture subtitles are out of sync", manual)
         else:
             self._set(app, file_id, status=unsure, **store,
                       detail=(trusted_msg + " The quick timing check couldn't confirm it (not enough clear dialogue).")
@@ -421,12 +426,12 @@ class Engine:
                 self._set(app, file_id, **store)
                 self.fix(app, f, item, name, local, src, sub, v, duration, manual)
         elif kind in ("mismatch", "unclear"):
-            auto = settings.get("auto_generate_bad")
-            msg = v["detail"] + (" Dry run: would generate a new one." if dry else
-                                 " A new one is queued." if auto or manual else " Use Generate to make a new one.")
+            auto = self.will_replace()
+            msg = v["detail"] + (" Dry run: would replace it." if dry else
+                                 " A replacement is queued." if auto or manual else " Use Generate to make a new one.")
             self._set(app, file_id, status="bad", detail=msg, **store)
             if (auto or manual) and not dry:
-                self.queue_generation(app, file_id, name, "the subtitle can't be fixed", manual)
+                self.replace(app, file_id, name, "the subtitle can't be fixed", manual)
         else:
             self._set(app, file_id, status="review", detail=v["detail"], **store)
             db.log("review", f"Needs review: {name}", v["detail"], app, f["item_id"], file_id)
@@ -440,9 +445,9 @@ class Engine:
         vv = sync.verify(self.clip_fn(local, src["audio_n"]), new, src["lang"], src.get("audio_lang"), duration, cfg())
         if vv["kind"] != "in_sync":
             msg = f"{v['detail']} Re-timing didn't check out ({vv['detail']})"
-            if settings.get("auto_generate_bad") or manual:
-                self._set(app, file_id, status="bad", detail=msg + " A new subtitle is queued.")
-                self.queue_generation(app, file_id, name, "re-timing failed", manual)
+            if self.will_replace() or manual:
+                self._set(app, file_id, status="bad", detail=msg + " A replacement is queued.")
+                self.replace(app, file_id, name, "re-timing failed", manual)
             else:
                 self._set(app, file_id, status="bad", detail=msg + " Use Generate to make a new one.")
             db.log("failed", f"Couldn't re-time {name}", msg, app, f["item_id"], file_id)
@@ -472,6 +477,170 @@ class Engine:
         db.log("fixed", f"Re-timed {name}", msg, app, f["item_id"], file_id)
         notify.send("fixed", f"Re-timed {name}", msg)
         plex.refresh(f["path"])
+
+    # ------------------------------------------------------------- replacing: Bazarr first, then Whisper
+    @staticmethod
+    def bazarr_on():
+        return bazarr.Bazarr().configured and bool(settings.get("bazarr_replace"))
+
+    def will_replace(self):
+        return bool(settings.get("auto_generate_bad")) or self.bazarr_on()
+
+    def replace(self, app, file_id, name, why, manual=False, missing=False):
+        """A file needs a new subtitle: ask Bazarr for a better one if it's set up, otherwise generate."""
+        if settings.get("dry_run") and not manual:
+            return
+        gen_after = bool(manual or settings.get("auto_generate_missing" if missing else "auto_generate_bad"))
+        if self.bazarr_on():
+            self._set(app, file_id, status="bazarr_queued", detail=f"Asking Bazarr for a better subtitle ({why}).")
+            self.enqueue("bazarr_now" if manual else "bazarr", app, file_id, gen_after)
+        elif gen_after:
+            self.queue_generation(app, file_id, name, why, manual)
+
+    @staticmethod
+    def bazarr_downloads_today():
+        midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        return (db.q1("SELECT COUNT(*) n FROM bazarr_tried WHERE ts>=?", (midnight,)) or {}).get("n", 0)
+
+    def job_bazarr_now(self, app, file_id, gen_after):
+        self.job_bazarr(app, file_id, gen_after, manual=True)
+
+    def job_bazarr(self, app, file_id, gen_after, manual=False):
+        """Try Bazarr's other subtitles for this file, checking each one, until one is in sync (or fixable).
+
+        A bad subtitle Bazarr downloaded is blacklisted in Bazarr: Bazarr deletes it, never picks it again, and
+        searches for another one on its own, which is checked next. Otherwise Subarr asks for Bazarr's list of
+        candidates and downloads the best-scoring one it hasn't tried. The first bad subtitle is kept for Restore."""
+        f = db.q1("SELECT * FROM files WHERE app=? AND file_id=?", (app, file_id))
+        if not f or f["status"] not in ("bazarr_queued", "bazarr_wait"):
+            return
+        item = db.q1("SELECT * FROM items WHERE app=? AND item_id=?", (app, f["item_id"])) or {}
+        name = f"{item.get('title', '?')} {f['label'] if app == 'sonarr' else ''}".strip()
+        if not item.get("enabled") and not manual:
+            self._set(app, file_id, status="bad", detail="Not monitored any more: Bazarr wasn't asked.")
+            return self.refresh_item(app, f["item_id"])
+        b = bazarr.Bazarr()
+        ep_ids = db.jload(f.get("ep_ids"), []) or []
+        media_id = (ep_ids[0] if ep_ids else None) if app == "sonarr" else f["item_id"]
+        local = settings.map_path(f["path"])
+        target = languages.primary()
+        code2 = languages.file_code(target)
+        max_tries = int(settings.get("bazarr_candidates") or 3)
+        cap = int(settings.get("bazarr_daily_limit") or 20)
+        tried = {r["key"] for r in db.q("SELECT key FROM bazarr_tried WHERE app=? AND file_id=?", (app, file_id))}
+        notes, original, current, attempts = [], None, None, 0
+
+        def mine():
+            return {s["path"]: os.path.getmtime(s["path"]) for s in media.sidecars(local)
+                    if s["lang"] == target and not s["forced"] and os.path.isfile(s["path"])}
+
+        def changed(before):
+            return [p for p, m in mine().items() if before.get(p) != m]
+
+        def log_try(key, what):
+            db.x("INSERT INTO bazarr_tried (ts, app, file_id, key, what) VALUES (?,?,?,?,?)",
+                 (now(), app, file_id, key, what))
+
+        def give_up(reason):
+            # leave things as they were (the original bad subtitle back in place), then generate if allowed
+            if current and os.path.isfile(current) and (not original or current != original[0]):
+                os.remove(current)
+            if original and os.path.isfile(original[1]):
+                os.replace(original[1], original[0])
+            msg = f"Bazarr had nothing better ({reason})." + (f" Tried: {'; '.join(notes)}." if notes else "")
+            db.log("info", f"Bazarr: nothing in sync for {name}", msg, app, f["item_id"], file_id)
+            if gen_after:
+                self._set(app, file_id, status="bad", detail=msg + " Generating one instead.")
+                self.queue_generation(app, file_id, name, "Bazarr had no subtitle in sync", manual)
+            else:
+                self._set(app, file_id, status="bad", detail=msg + " Use Generate to make one with Whisper.")
+            self.refresh_item(app, f["item_id"])
+
+        if media_id is None:
+            return give_up("Subarr doesn't know this episode's Sonarr ID yet; sync the library")
+        ch, err = self.choose(local)
+        if err:
+            return give_up(err)
+        src = ch["source"]
+        if src and src["kind"] == "sidecar":
+            current = src["path"]
+        duration = ch["info"]["duration"]
+        try:
+            while attempts < max_tries:
+                if self.bazarr_downloads_today() >= cap:
+                    if original and os.path.isfile(original[1]) and not os.path.isfile(original[0]):
+                        os.replace(original[1], original[0])
+                    self._set(app, file_id, status="bazarr_wait",
+                              detail=f"Bazarr's daily limit ({cap} download{'s' if cap != 1 else ''}) is used up. Subarr tries again tomorrow.")
+                    return self.refresh_item(app, f["item_id"])
+                new = []
+                if current:
+                    if original is None:
+                        original = [current, writer.keep_copy(current)]
+                    hist = b.downloaded_by_bazarr(app, media_id, current)
+                    before = mine()
+                    before.pop(current, None)
+                    if hist:
+                        log_try(f"{hist['provider']}:{hist['subs_id']}", "blacklist")
+                        b.blacklist(app, f["item_id"], media_id, hist)  # Bazarr deletes it and searches again
+                        notes.append(f"blacklisted the {hist['provider']} subtitle")
+                        attempts += 1
+                    elif os.path.isfile(current):
+                        os.remove(current)  # not Bazarr's; a copy is kept for Restore
+                    current = None
+                    new = changed(before)
+                if not new:
+                    cands = [c for c in b.candidates(app, media_id)
+                             if (c.get("language") or "").split(":")[0] == code2 and c.get("forced") != "True"
+                             and f"{c.get('provider')}:{c.get('url') or c.get('release_info')}" not in tried]
+                    if not cands:
+                        return give_up("no more candidates" if notes else "Bazarr found no other subtitles")
+                    c = cands[0]
+                    key = f"{c.get('provider')}:{c.get('url') or c.get('release_info')}"
+                    tried.add(key)
+                    log_try(key, "download")
+                    before = mine()
+                    b.download(app, f["item_id"], media_id, c)
+                    attempts += 1
+                    new = changed(before)
+                    if not new:
+                        notes.append(f"{c.get('provider')} download didn't arrive")
+                        continue
+                    picked = f"{c.get('provider')} (score {c.get('score')}%)"
+                else:
+                    picked = "Bazarr's own pick"
+                path = max(new, key=os.path.getmtime)
+                sub = subs.load(path)
+                cand_src = {"kind": "sidecar", "path": path, "fmt": "ass" if path.lower().endswith((".ass", ".ssa"))
+                            else "srt", "lang": target}
+                v, track = self.run_check(local, sub, cand_src, ch, duration)
+                result = None
+                if v["kind"] == "in_sync":
+                    result = f"{picked}: {v['detail']}"
+                elif v["kind"] in sync.FIXABLE:
+                    fixed = sync.apply_fix(sub, v)
+                    vv = sync.verify(self.clip_fn(local, track["n"]), fixed, target, track["lang"], duration, cfg())
+                    if vv["kind"] == "in_sync":
+                        writer.write_text(path, fixed.dumps())
+                        result = f"{picked}: {v['detail']} Re-timed and confirmed."
+                if result:
+                    moved = [original] if original else []
+                    cid = writer.record(app, f["item_id"], file_id, "bazarr", path, moved, {"picked": picked})
+                    msg = f"Replaced via Bazarr. {result}" + (f" (Before that: {'; '.join(notes)}.)" if notes else "")
+                    self._set(app, file_id, status="replaced", detail=msg, sig=local_sig(local), last_check=now(),
+                              verdict=json.dumps(v),
+                              source=json.dumps({**cand_src, "written": path, "change": cid,
+                                                 "audio_n": track["n"], "audio_lang": track["lang"]}))
+                    db.log("fixed", f"Replaced via Bazarr: {name}", msg, app, f["item_id"], file_id)
+                    notify.send("fixed", f"Replaced via Bazarr: {name}", msg)
+                    plex.refresh(f["path"])
+                    return self.refresh_item(app, f["item_id"])
+                notes.append(f"{picked} wasn't in sync ({v['kind'].replace('_', ' ')})")
+                current = path
+            return give_up(f"tried {attempts}")
+        except bazarr.BazarrError as e:
+            notes.append(str(e))
+            return give_up(str(e))
 
     # ------------------------------------------------------------- generating
     def queue_generation(self, app, file_id, name, why, manual=False):

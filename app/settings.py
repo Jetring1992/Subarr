@@ -29,6 +29,12 @@ DEFAULTS = {
     "trust_disc_subs": True,           # picture subtitles (PGS/VobSub) count as good unless their timing is clearly off             # forced subtitles only cover a few lines: skipped by default
     "remove_bad_embedded": False,      # remux out an embedded track that was out of sync (sidecar written instead)
     "output_tag": "",                  # extra name part for files Subarr writes, e.g. "subarr" -> Show.en.subarr.srt
+    # bazarr: try a better human-made subtitle before generating
+    "bazarr_url": "",
+    "bazarr_api_key": "",
+    "bazarr_replace": True,            # when a subtitle can't be fixed (or is missing and generation is on)
+    "bazarr_candidates": 3,            # downloads to try per file before generating
+    "bazarr_daily_limit": 20,          # downloads per day, all files together (provider quotas)
     # sync check
     "check_clips": 5,                  # good clips wanted per file
     "min_clips": 3,                    # fewer than this -> Needs review
@@ -60,13 +66,15 @@ DEFAULTS = {
     "picture_check_done": False,
 }
 
-SECRET_KEYS = {"sonarr_api_key", "radarr_api_key", "plex_token", "jellyfin_api_key", "secret_key", "api_key"}
+SECRET_KEYS = {"sonarr_api_key", "radarr_api_key", "bazarr_api_key", "plex_token", "jellyfin_api_key", "secret_key", "api_key"}
 
 ENV_OVERRIDES = {
     "sonarr_url": "SONARR_URL",
     "sonarr_api_key": "SONARR_API_KEY",
     "radarr_url": "RADARR_URL",
     "radarr_api_key": "RADARR_API_KEY",
+    "bazarr_url": "BAZARR_URL",
+    "bazarr_api_key": "BAZARR_API_KEY",
     "plex_url": "PLEX_URL",
     "plex_token": "PLEX_TOKEN",
     "jellyfin_url": "JELLYFIN_URL",

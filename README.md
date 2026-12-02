@@ -13,7 +13,8 @@ It works alongside Bazarr: Bazarr finds and downloads subtitles, and Subarr make
   - a different cut (a recap or ad break moves everything after one point)
 
   After re-timing, it checks the result again at *new* spots before saving.
-- **Generates when it can't fix.** It uses Whisper for a wrong-episode or wrong-language subtitle, a mess with no pattern, or no subtitle at all. With English as the target, it can translate foreign audio straight into English subtitles.
+- **Asks Bazarr for a better one first.** When a subtitle can't be fixed, Subarr goes through Bazarr's other subtitles for that file, best score first, and checks each one by listening. It keeps the first one that's in sync, or one it can re-time. A bad one that Bazarr downloaded is blacklisted in Bazarr, so it never comes back. There's a daily download cap, because subtitle sites limit free accounts.
+- **Generates when nothing else works.** It uses Whisper for a wrong-episode or wrong-language subtitle, a mess with no pattern, or no subtitle at all. With English as the target, it can translate foreign audio straight into English subtitles.
 - **Never guesses.** If there isn't enough dialogue to judge (concerts, music-heavy episodes, silence), the file goes to *Needs review* and nothing is changed.
 - **Undo for everything.** Replaced files are moved into a hidden `.subarr-backup` folder next to the video (kept 30 days by default), and **Restore original** puts them back.
 - **You choose what gets checked.** Shows and movies start unmonitored. Click the bookmark (or **Monitor this**) on the ones you want; Subarr checks their files and every new import. Settings → *Monitor new shows and movies* turns this on for everything Sonarr/Radarr add from then on.
@@ -36,7 +37,7 @@ It works alongside Bazarr: Bazarr finds and downloads subtitles, and Subarr make
 | all the same (+2.2, +2.2, +2.1 …) | Constant offset | Shift every line |
 | growing steadily (0 → 4 → 8 s) | Framerate drift | Stretch the timing |
 | jump once or twice (0, 0, +45, +45) | Different cut | Locate each jump by checking in between, then shift each part |
-| people talking, nothing matches | Wrong subtitle | Generate a new one |
+| people talking, nothing matches | Wrong subtitle | Try Bazarr's other subtitles, then generate |
 | not enough usable spots | Needs review | Nothing |
 
 On the item page, open **Spots checked** to see every spot: the gap it measured, or why it was skipped.
@@ -44,6 +45,17 @@ On the item page, open **Spots checked** to see every spot: the gap it measured,
 ### Accuracy
 
 The test suite builds a synthetic episode with real speech and a 2-minute "concert". It checks: in sync, 2.2 s late, 1.5 s early, 25↔23.976 fps drift, a different cut (+45 s from 12:00), and a wrong episode. Every case is detected correctly in both modes. After fixing, 98% of lines are within 0.35 s of the correct time, usually within 0.05 s. Real recordings are messier than espeak, and the gaps Subarr reports are visible per spot, so start with dry run and look at the results.
+
+## Bazarr
+
+Settings → Sonarr / Radarr / **Bazarr**: add Bazarr's URL and API key (Bazarr → Settings → General → Security). For a file whose subtitle can't be fixed (or that has none, when generating is on):
+
+1. If Bazarr downloaded the current subtitle, Subarr blacklists it in Bazarr. Bazarr deletes it, will never pick it again, and searches for another one, which Subarr checks next.
+2. Otherwise Subarr asks Bazarr for its list of subtitles and downloads the best-scoring one it hasn't tried yet.
+3. Each one is checked. In sync means keep it. Fixable means re-time it, confirm, and keep it. Neither means try the next one, up to 3 per file.
+4. If nothing works, the original is put back and Whisper generates one (if that's turned on).
+
+The first (bad) subtitle is kept, so **Restore original** works as usual. Downloads are capped per day (20 by default, OpenSubtitles' free limit). When the cap is reached, files show *Waiting for Bazarr* and continue the next day. Subarr and Bazarr must see the same files; Bazarr's *System → Status* page shows root folders it can't reach.
 
 ## What gets written
 
