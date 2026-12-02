@@ -239,3 +239,4 @@ body.selecting .poster:has(.pcheck:checked) .img{outline:3px solid var(--accent)
 .flagtag{display:inline-flex;align-items:center;font-size:12px;margin:4px 8px 0 0;color:var(--muted)}
 .flagtag.resync{color:#f2b27a}.flagtag.gen{color:#f08a8a}
 .srow summary .sacts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.seasonbar{display:flex;justify-content:flex-end;margin-bottom:-6px}

@@ -143,6 +143,55 @@
     });
   }
 
+  // ---------------------------------------------------------- keep the view across refreshes
+  // Which sections are open and how far down you were, per page, for this browser tab.
+  const VIEW_KEY = "subarr:view:" + location.pathname + location.search;
+  const sections = () => $$("details:not(.tbmenu)");
+  const keyOf = (d, i) => d.dataset.key || "d" + i;
+  function saveView() {
+    try {
+      const open = {};
+      sections().forEach((d, i) => { open[keyOf(d, i)] = d.open; });
+      sessionStorage.setItem(VIEW_KEY, JSON.stringify({ y: window.scrollY, open: open }));
+    } catch (e) { /* storage off: nothing to remember */ }
+  }
+  function restoreView() {
+    let v = null;
+    try { v = JSON.parse(sessionStorage.getItem(VIEW_KEY) || "null"); } catch (e) { v = null; }
+    if (!v) return;
+    sections().forEach((d, i) => { const k = keyOf(d, i); if (v.open && k in v.open) d.open = v.open[k]; });
+    const y = v.y || 0;
+    window.scrollTo(0, y);
+    requestAnimationFrame(() => window.scrollTo(0, y));   // again once images/fonts settle
+    setTimeout(() => { if (Math.abs(window.scrollY - y) > 4) window.scrollTo(0, y); }, 250);
+  }
+  if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+  restoreView();
+  let saveTimer = null;
+  const saveSoon = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveView, 150); };
+  window.addEventListener("scroll", saveSoon, { passive: true });
+  document.addEventListener("toggle", (e) => { if (!e.target.classList.contains("tbmenu")) { saveSoon(); toggleLabels(); } }, true);
+  window.addEventListener("pagehide", saveView);
+  window.addEventListener("beforeunload", saveView);
+
+  // Expand all / Collapse all (like Sonarr)
+  function toggleLabels() {
+    $$("[data-toggle-all]").forEach((b) => {
+      const ds = $$(b.dataset.toggleAll);
+      b.textContent = ds.length && ds.every((d) => d.open) ? "Collapse all" : "Expand all";
+    });
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-toggle-all]");
+    if (!b) return;
+    const ds = $$(b.dataset.toggleAll);
+    const open = !ds.every((d) => d.open);
+    ds.forEach((d) => { d.open = open; });
+    toggleLabels();
+    saveView();
+  });
+  toggleLabels();
+
   // ---------------------------------------------------------- live status
   (function live() {
     const mode = $(".topmode");
@@ -166,9 +215,13 @@
           const fresh = new DOMParser().parseFromString(html, "text/html").querySelector("main.main");
           const cur = $("main.main");
           if (fresh && cur) {
-            const open = $$("details", cur).map((d) => d.open);
+            const open = {};
+            $$("details:not(.tbmenu)", cur).forEach((d, i) => { open[keyOf(d, i)] = d.open; });
+            const y = window.scrollY;
             cur.innerHTML = fresh.innerHTML;
-            $$("details", cur).forEach((d, i) => { if (open[i] !== undefined) d.open = open[i]; });
+            $$("details:not(.tbmenu)", cur).forEach((d, i) => { const k = keyOf(d, i); if (k in open) d.open = open[k]; });
+            toggleLabels();
+            window.scrollTo(0, y);
           }
         }
         lastAct = st.activity;

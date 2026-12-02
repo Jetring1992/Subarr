@@ -26,8 +26,9 @@
   </div>
 </div>
 {% if not item.enabled %}<div class="flash">Not monitored: Subarr doesn't check this {{ 'show' if app_name == 'sonarr' else 'movie' }} on its own. Press <b>Monitor this</b> to check every file now and every new one as it's imported, or use <b>Check</b> on a single file.</div>{% endif %}
+{% if seasons|length > 1 %}<div class="seasonbar"><button type="button" class="btn sm" data-toggle-all="details.srow">Expand all</button></div>{% endif %}
 {% for season, files in seasons.items() %}
-<details class="srow" {{ 'open' if loop.first }}>
+<details class="srow" data-key="season-{{ season }}" {{ 'open' if loop.first }}>
   <summary><span class="chev"></span><h2>{% if app_name == 'sonarr' %}{{ 'Specials' if season == 0 else 'Season ' ~ season }}{% else %}File{% endif %}</h2>
     <span class="sub">{{ files|length }} file{{ 's' if files|length != 1 }}</span>
     {% if app_name == 'sonarr' %}<span class="sacts">{{ bulkbtns(bulk[season], ('Specials' if season == 0 else 'Season ' ~ season), True) }}</span>{% endif %}</summary>
@@ -46,7 +47,7 @@
         {% elif f.src.kind == 'embedded' %}<div class="sub">Embedded track {{ f.src.n + 1 }}{% if f.src.title %} “{{ f.src.title }}”{% endif %} ({{ f.src.codec }})</div>{% endif %}
         {% if f.src.written %}<div class="sub">Wrote: {{ f.src.written|basename }}</div>{% endif %}
         {% if f.v.windows %}
-        <details><summary class="sub">Spots checked ({{ f.v.windows|selectattr('status','equalto','ok')|list|length }} of {{ f.v.windows|length }} usable, {{ f.v.mode }} mode)</summary>
+        <details data-key="spots-{{ f.file_id }}"><summary class="sub">Spots checked ({{ f.v.windows|selectattr('status','equalto','ok')|list|length }} of {{ f.v.windows|length }} usable, {{ f.v.mode }} mode)</summary>
           <table class="mini"><tbody>
           {% for w in f.v.windows %}<tr><td class="mono">{{ w.t|mmss }}</td><td>{% if w.status == 'ok' %}<span class="g">{{ '%+.2f'|format(w.offset) }}s</span>{% elif w.status == 'nomatch' %}<span class="r">no match</span>{% else %}<span class="sub" style="display:inline">skipped</span>{% endif %}</td><td class="sub">{{ w.note }}{% if w.probe %} · locating the jump{% endif %}{% if w.try and w.try > 1 %} · retry {{ w.try - 1 }}{% endif %}</td></tr>{% endfor %}
           </tbody></table>
