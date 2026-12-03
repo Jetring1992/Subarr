@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from . import arr, asr, auth, bazarr, db, languages, notify, settings, vocab
 from .engine import engine
 
-__version__ = "0.7.1"
+__version__ = "0.7.2"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -113,6 +113,7 @@ def suggest_model(used):
 
 
 templates.env.globals["REGEN_MODELS"] = REGEN_MODELS
+templates.env.globals["default_model"] = lambda: asr.generate_model()
 templates.env.globals["suggest_model"] = suggest_model
 
 
@@ -573,9 +574,11 @@ async def api_files(request: Request, action: str):
         elif action == "fix":
             engine.enqueue("fix_now", app_name, fid)
         elif action == "generate":
-            db.x("UPDATE files SET status='gen_queued', detail='Queued for generation.' WHERE app=? AND file_id=?",
-                 (app_name, fid))
-            engine.enqueue("generate_now", app_name, fid)
+            if model and model not in asr.MODELS:
+                return JSONResponse({"error": "Unknown model."}, 400)
+            db.x("UPDATE files SET status='gen_queued', detail=? WHERE app=? AND file_id=?",
+                 ("Queued for generation" + (f" with the {model} model." if model else "."), app_name, fid))
+            engine.enqueue("generate_now", app_name, fid, model or None, False)
         elif action == "regenerate":
             if model not in asr.MODELS:
                 return JSONResponse({"error": "Pick a model."}, 400)
@@ -587,7 +590,8 @@ async def api_files(request: Request, action: str):
                       "i.item_id=f.item_id WHERE f.app=? AND f.file_id=?", (app_name, fid))
             if f and f["status"] in NEEDS_NEW:
                 engine.replace(app_name, fid, f"{f['title']} {f['label'] if app_name == 'sonarr' else ''}".strip(),
-                               "you asked for it", manual=True, missing=f["status"] == "missing")
+                               "you asked for it", manual=True, missing=f["status"] == "missing",
+                               model=model if model in asr.MODELS else None)
         elif action == "bazarr":
             if not bazarr.Bazarr().configured:
                 return JSONResponse({"error": "Connect Bazarr in Settings first."}, 400)

@@ -357,6 +357,14 @@ with TestClient(app, base_url="http://localhost") as c:
     c.post(f"/api/changes/{ch8[-1]['id']}/restore", headers=H, json={})
     drain()
     check(open(stem[8] + ".en.srt").read() == before8, "Restore after regenerating goes back to the previous version")
+    c.post("/api/files/generate", headers=H, json={"app": "sonarr", "ids": [103], "model": "large-v3-turbo"})
+    drain()
+    check(state.get("model") == "large-v3-turbo", "Generate with a chosen model uses it")
+    c.post("/api/files/generate", headers=H, json={"app": "sonarr", "ids": [103]})
+    drain()
+    check(state.get("model") == "small", "Generate without a choice uses the Settings default (auto = small on CPU)")
+    page = c.get("/item/sonarr/1").text
+    check("Generate all" in page or "Generate ▾" in page or "Default" in page, "Generate menus show the model choices")
     c.post("/api/files/regenerate", headers=H, json={"app": "sonarr", "ids": [103], "model": "nope"})
     check(fstat(3)["status"] == "generated", "an unknown model is refused")
 

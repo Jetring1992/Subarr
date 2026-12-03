@@ -97,6 +97,7 @@
     $$("details.regen[open]").forEach((o) => { if (o !== d) o.open = false; });
     const m = $(".menu", d), r = d.querySelector("summary").getBoundingClientRect();
     m.style.position = "fixed";
+    m.style.right = "auto";
     const w = m.offsetWidth || 260;
     m.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 12)) + "px";
     const below = r.bottom + 6, h = m.offsetHeight || 200;

@@ -482,26 +482,29 @@ class Engine:
     def will_replace(self):
         return bool(settings.get("auto_generate_bad")) or self.bazarr_on()
 
-    def replace(self, app, file_id, name, why, manual=False, missing=False):
+    def replace(self, app, file_id, name, why, manual=False, missing=False, model=None):
         """A file needs a new subtitle: ask Bazarr for a better one if it's set up, otherwise generate."""
         if settings.get("dry_run") and not manual:
             return
         gen_after = bool(manual or settings.get("auto_generate_missing" if missing else "auto_generate_bad"))
         if self.bazarr_on():
             self._set(app, file_id, status="bazarr_queued", detail=f"Asking Bazarr for a better subtitle ({why}).")
-            self.enqueue("bazarr_now" if manual else "bazarr", app, file_id, gen_after)
+            if manual:
+                self.enqueue("bazarr_now", app, file_id, gen_after, model)
+            else:
+                self.enqueue("bazarr", app, file_id, gen_after)
         elif gen_after:
-            self.queue_generation(app, file_id, name, why, manual)
+            self.queue_generation(app, file_id, name, why, manual, model)
 
     @staticmethod
     def bazarr_downloads_today():
         midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         return (db.q1("SELECT COUNT(*) n FROM bazarr_tried WHERE ts>=?", (midnight,)) or {}).get("n", 0)
 
-    def job_bazarr_now(self, app, file_id, gen_after):
-        self.job_bazarr(app, file_id, gen_after, manual=True)
+    def job_bazarr_now(self, app, file_id, gen_after, model=None):
+        self.job_bazarr(app, file_id, gen_after, manual=True, model=model)
 
-    def job_bazarr(self, app, file_id, gen_after, manual=False):
+    def job_bazarr(self, app, file_id, gen_after, manual=False, model=None):
         """Try Bazarr's other subtitles for this file, checking each one, until one is in sync (or fixable).
 
         A bad subtitle Bazarr downloaded is blacklisted in Bazarr: Bazarr deletes it, never picks it again, and
@@ -547,7 +550,7 @@ class Engine:
             db.log("info", f"Bazarr: nothing in sync for {name}", msg, app, f["item_id"], file_id)
             if gen_after:
                 self._set(app, file_id, status="bad", detail=msg + " Generating one instead.")
-                self.queue_generation(app, file_id, name, "Bazarr had no subtitle in sync", manual)
+                self.queue_generation(app, file_id, name, "Bazarr had no subtitle in sync", manual, model)
             else:
                 self._set(app, file_id, status="bad", detail=msg + " Use Generate to make one with Whisper.")
             self.refresh_item(app, f["item_id"])
@@ -656,12 +659,12 @@ class Engine:
             return f" (The embedded track was kept: {e}.)"
 
     # ------------------------------------------------------------- generating
-    def queue_generation(self, app, file_id, name, why, manual=False):
+    def queue_generation(self, app, file_id, name, why, manual=False, model=None):
         if settings.get("dry_run") and not manual:
             return
         self._set(app, file_id, status="gen_queued")
         if manual:
-            self.enqueue("generate_now", app, file_id)
+            self.enqueue("generate_now", app, file_id, model, False)
         else:
             self.enqueue("generate", app, file_id)
         db.log("info", f"Queued a new subtitle for {name}", f"Because {why}.", app,
