@@ -178,12 +178,19 @@ def b_blacklist(seriesid: int = Form(), episodeid: int = Form(), provider: str =
 
 
 # ------------------------------------------------------------------ fake Dubbarr (the sister app's peer API)
-D = {"audio": {}, "nodub": [], "busy": set(), "locks": []}
+D = {"audio": {}, "nodub": [], "busy": set(), "locks": [], "features": [], "strip": []}
 
 
 @mock.get("/dubbarr/api/peer/hello")
 def d_hello():
-    return {"app": "dubbarr", "version": "9.9-test"}
+    return {"app": "dubbarr", "version": "9.9-test", "features": D["features"]}
+
+
+@mock.post("/dubbarr/api/peer/strip")
+def d_strip(body: dict):
+    D["strip"].append(body)
+    from fastapi.responses import JSONResponse as _J
+    return _J({"queued": True}, 202)
 
 
 @mock.get("/dubbarr/api/peer/files")
@@ -279,6 +286,7 @@ with TestClient(app, base_url="http://localhost") as c:
     # no path mapping given: Sonarr says /tv/..., the share is somewhere else; Subarr must work it out
     r = c.post("/api/settings", headers=H, json={"sonarr_url": f"http://127.0.0.1:{PORT}", "sonarr_api_key": "k"})
     check(r.status_code == 200, "settings save")
+    c.post("/api/settings", headers=H, json={"subs_only_mine": False})  # clean-up has its own block at the end
     check(c.post("/api/settings/test/sonarr", headers=H, json={}).json().get("version") == "4.0.0-test",
           "Sonarr connection test")
     check(c.post("/api/settings", headers={}, json={"dry_run": False}).status_code == 403, "API rejects missing CSRF")
@@ -622,6 +630,80 @@ with TestClient(app, base_url="http://localhost") as c:
     f1 = fstat(1)
     check(f1["status"] == "fixed", f"anime: re-timed and confirmed by timing -> {f1['status']}: {(f1['detail'] or '')[:160]}")
     c.post("/api/items/sonarr/1/anime", headers=H, json={"mode": "auto"})
+
+    # ---- subtitle clean-up: only English (one regular, one SDH), other languages out
+    def mux(tracks):
+        """E05 with these embedded subtitle tracks: [(cues, lang, title)]."""
+        args, maps, meta = [], ["-map", "0:v?", "-map", "0:a"], []
+        for i, (cues, lang, title) in enumerate(tracks):
+            pth = os.path.join(build, f"t{i}.srt")
+            with open(pth, "w") as fh:
+                fh.write(fixtures.srt(cues))
+            args += ["-i", pth]
+            maps += ["-map", str(i + 1)]
+            meta += [f"-metadata:s:s:{i}", f"language={lang}", f"-metadata:s:s:{i}", f"title={title}"]
+        subprocess.run(["ffmpeg", "-v", "error", "-i", os.path.join(build, "episode.mkv"), *args, *maps, "-c", "copy",
+                        *meta, "-y", eps[5]], check=True)
+        for fn in os.listdir(SHOW):
+            if fn.startswith("Test Show - S01E05") and not fn.endswith(".mkv"):
+                os.remove(os.path.join(SHOW, fn))
+
+    spa = [(s_, e_, "hola") for s_, e_, _ in truth if s_ > 2]
+    mux([(truth, "eng", ""), (spa, "spa", ""), (truth, "eng", "English (2)"), (truth, "eng", "English SDH")])
+    with open(stem[5] + ".fr.srt", "w") as fh:
+        fh.write(fixtures.srt(spa))
+    c.post("/api/items/enable", headers=H, json={"app": "sonarr", "ids": [1]})
+    c.post("/api/settings", headers=H, json={"subs_only_mine": True, "dry_run": False})
+    c.post("/api/files/check", headers=H, json={"app": "sonarr", "ids": [105]})
+    drain()
+    from app import media as M
+    left = [(t["lang"], t["sdh"]) for t in M.probe(eps[5])["subs"]]
+    f5 = fstat(5)
+    check(left == [("eng", False), ("eng", True)],
+          f"clean-up: Spanish and the extra English track removed, English + SDH kept -> {left} ({f5['status']})")
+    check(not os.path.exists(stem[5] + ".fr.srt") and any(
+        "fr.srt" in fn for fn in os.listdir(os.path.join(SHOW, ".subarr-backup"))), "French file moved to backup")
+    row = db.q1("SELECT sig, tidy_sig FROM files WHERE app='sonarr' AND file_id=105")
+    check(f5["status"] == "in_sync" and row["sig"] == row["tidy_sig"],
+          f"after clean-up the verdict stands, no re-check -> {f5['status']}")
+    drain()
+    check(db.q1("SELECT COUNT(*) n FROM activity WHERE title LIKE 'Tidied subtitles%'")["n"] == 1,
+          "cleaned up once, not again")
+    key = settings.get("api_key")
+    pol = c.get("/api/peer/subs_policy", headers={"X-Api-Key": key}).json()
+    check(pol == {"keep_all": False, "languages": ["eng"]}, f"policy for Dubbarr -> {pol}")
+    c.post("/api/settings", headers=H, json={"subs_also_keep": "Japanese"})
+    check(c.get("/api/peer/subs_policy", headers={"X-Api-Key": key}).json()["languages"] == ["eng", "jpn"],
+          "also-keep languages are shared")
+    c.post("/api/settings", headers=H, json={"subs_also_keep": ""})
+
+    # with Dubbarr able to take it: handed over, file left as is
+    from app import peer
+    D["features"] = ["strip_request"]
+    peer._info["t"] = 0
+    mux([(truth, "eng", ""), (spa, "spa", "")])
+    c.post("/api/files/check", headers=H, json={"app": "sonarr", "ids": [105]})
+    drain()
+    left = [t["lang"] for t in M.probe(eps[5])["subs"]]
+    req = D["strip"][-1] if D["strip"] else {}
+    check(left == ["eng", "spa"] and [t["lang"] for t in req.get("tracks", [])] == ["spa"] and req.get("file_id") == 105,
+          f"handed to Dubbarr: {req.get('tracks')} (file now {left})")
+    row = db.q1("SELECT tidy_sig FROM files WHERE app='sonarr' AND file_id=105")
+    check((row["tidy_sig"] or "").startswith("dubbarr:"), "waits for Dubbarr instead of asking again")
+    n = len(D["strip"])
+    engine.refresh_item("sonarr", 1)
+    drain()
+    check(len(D["strip"]) == n, "not asked twice")
+
+    # Keep everything: nothing removed
+    D["features"] = []
+    peer._info["t"] = 0
+    c.post("/api/settings", headers=H, json={"subs_only_mine": False})
+    db.x("UPDATE files SET tidy_sig=NULL WHERE app='sonarr' AND file_id=105")
+    c.post("/api/files/check", headers=H, json={"app": "sonarr", "ids": [105]})
+    drain()
+    check([t["lang"] for t in M.probe(eps[5])["subs"]] == ["eng", "spa"], "Keep everything leaves the tracks alone")
+    check(c.get("/api/peer/subs_policy", headers={"X-Api-Key": key}).json()["keep_all"] is True, "policy says keep all")
 
 shutil.rmtree(MEDIA, ignore_errors=True)
 shutil.rmtree(CFG, ignore_errors=True)

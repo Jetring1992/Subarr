@@ -10,6 +10,7 @@
 - [[Bazarr]]
 - [[Generating Subtitles]]
 - [[Anime]]
+- [[Subtitle Clean-up]]
 - [[Dubbarr]]
 
 **Running it**

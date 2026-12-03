@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS bazarr_tried (
 CREATE INDEX IF NOT EXISTS bazarr_tried_file ON bazarr_tried(app, file_id);
 """
 MIGRATIONS = ["ALTER TABLE files ADD COLUMN ep_ids TEXT", "ALTER TABLE files ADD COLUMN ep_title TEXT",
-              "ALTER TABLE items ADD COLUMN words TEXT", "ALTER TABLE items ADD COLUMN anime INTEGER"]
+              "ALTER TABLE items ADD COLUMN words TEXT", "ALTER TABLE items ADD COLUMN anime INTEGER",
+              "ALTER TABLE files ADD COLUMN tidy_sig TEXT", "ALTER TABLE files ADD COLUMN tidy_ts REAL"]
 
 _lock = threading.RLock()
 _conn = None

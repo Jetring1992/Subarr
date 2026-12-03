@@ -31,11 +31,13 @@ Defaults are in brackets.
 | Let Whisper generate for anime on its own [off] | Otherwise only Bazarr is asked for anime |
 | Anime: allowed gap when only a dub can be checked [0.75 s] | |
 | Also check forced subtitles [off] | Forced tracks only cover a few lines |
+| Keep only my language's subtitles [on] | See [[Subtitle Clean-up]]. Off: keep every subtitle |
+| Also keep subtitles in [empty] | e.g. `Japanese` |
 | Remove bad embedded tracks [off] | Remux out an embedded track that was bad, once a replacement is written. No re-encode; needs free space the size of the file; skipped while seeding |
 | Extra name for files Subarr writes [empty] | e.g. `subarr` gives `Show.en.subarr.srt` |
 | Library scan every [360 min] | Picks up new and changed files |
 | Keep original subtitles for [30 days] | For Restore |
-| Keep original videos for [7 days] | After a bad embedded track was removed |
+| Keep original videos for [7 days] | After subtitle tracks were removed from a video |
 
 ## Whisper
 

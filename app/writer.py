@@ -78,7 +78,7 @@ def save(app, item_id, file_id, kind, path, text, replace=(), extra=None):
 
 
 def remove_embedded(app, item_id, file_id, video, sub_n):
-    """Remux the video without one subtitle track. Original kept in the backup folder."""
+    """Remux the video without one subtitle track, or a list of them. Original kept in the backup folder."""
     st = os.stat(video)
     if st.st_nlink > 1:
         raise RuntimeError("the file is hardlinked (probably still seeding), so it wasn't rewritten")
@@ -93,7 +93,8 @@ def _remove_embedded(app, item_id, file_id, video, sub_n):
     try:
         media.remove_sub_track(video, sub_n, tmp)
         after = media.probe(tmp)
-        if not after or len(after["audio"]) != len(before["audio"]) or len(after["subs"]) != len(before["subs"]) - 1 \
+        gone = 1 if isinstance(sub_n, int) else len(set(sub_n))
+        if not after or len(after["audio"]) != len(before["audio"]) or len(after["subs"]) != len(before["subs"]) - gone \
                 or abs(after["duration"] - before["duration"]) > 1.5:
             raise RuntimeError("the remuxed file didn't check out (tracks or length changed)")
         bak = backup(video)
@@ -104,6 +105,12 @@ def _remove_embedded(app, item_id, file_id, video, sub_n):
     return db.x("INSERT INTO changes (ts, app, item_id, file_id, kind, path, backup_path, extra) VALUES (?,?,?,?,?,?,?,?)",
                 (time.time(), app, item_id, file_id, "remove_embedded", video, bak,
                  json.dumps({"moved": [[video, bak]], "track": sub_n})))
+
+
+def remove_sidecar(app, item_id, file_id, path, why=""):
+    """Move a subtitle file next to the video into the backup folder (Restore puts it back)."""
+    bak = backup(path)
+    return record(app, item_id, file_id, "remove_sidecar", path, [[path, bak]], {"why": why})
 
 
 def restore(change_id):

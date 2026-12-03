@@ -175,8 +175,11 @@ def picture_timings(path, sub_n):
 
 
 def remove_sub_track(path, sub_n, dest):
-    """Remux path into dest without subtitle track sub_n. Nothing is re-encoded."""
-    r = run(["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-map", "0", "-map", f"-0:s:{sub_n}",
+    """Remux path into dest without subtitle track(s) sub_n (one number or a list). Nothing is re-encoded."""
+    drop = []
+    for n in ([sub_n] if isinstance(sub_n, int) else sub_n):
+        drop += ["-map", f"-0:s:{int(n)}"]
+    r = run(["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-map", "0", *drop,
              "-c", "copy", "-map_metadata", "0", "-map_chapters", "0", "-y", dest], timeout=7200)
     if r.returncode != 0:
         raise RuntimeError(r.stderr.decode(errors="replace")[-400:])

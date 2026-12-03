@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import queue
+import re
 import threading
 import time
 from datetime import datetime
@@ -300,6 +301,7 @@ class Engine:
             state = "none"
         db.x("UPDATE items SET summary=?, state=? WHERE app=? AND item_id=?",
              (json.dumps(counts), state, app, item_id))
+        self.queue_tidy(app, item_id)
 
     def _set(self, app, file_id, **kw):
         kw["updated_at"] = now()
@@ -777,7 +779,8 @@ class Engine:
     def strip_if_bad(self, app, f, local, src, bad=None):
         """With "Remove out-of-sync embedded tracks" on, remux out the embedded track (text or picture) that
         Subarr found to be bad. Never a track that checked out fine or couldn't be judged."""
-        if not settings.get("remove_bad_embedded") or not src or src.get("kind") not in ("embedded", "image"):
+        on = settings.get("remove_bad_embedded") or settings.get("subs_only_mine")
+        if not on or not src or src.get("kind") not in ("embedded", "image"):
             return ""
         if bad is None:
             kind = (db.jload(f.get("verdict"), {}) or {}).get("kind")
@@ -789,6 +792,133 @@ class Engine:
             return " The bad embedded track was removed from the video (no re-encode; original kept)."
         except Exception as e:  # noqa: BLE001
             return f" (The embedded track was kept: {e}.)"
+
+    # ------------------------------------------------------------- subtitle clean-up
+    TIDY_STATES = OK_STATES + ("out_of_sync", "bad", "missing", "review", "image_only")
+
+    @staticmethod
+    def keep_langs():
+        keep = {languages.primary()}
+        for w in re.split(r"[,;\s]+", settings.get("subs_also_keep") or ""):
+            if w and languages.known(w.lower()):
+                keep.add(languages.canonical(w.lower()))
+        return keep
+
+    def queue_tidy(self, app, item_id):
+        """Monitored files whose subtitles haven't been tidied since they last changed."""
+        if not settings.get("subs_only_mine") or settings.get("dry_run"):
+            return
+        item = db.q1("SELECT enabled FROM items WHERE app=? AND item_id=?", (app, item_id))
+        if not item or not item["enabled"]:
+            return
+        marks = ",".join("?" * len(self.TIDY_STATES))
+        for f in db.q(f"SELECT file_id, sig, tidy_sig, tidy_ts FROM files WHERE app=? AND item_id=? "
+                      f"AND status IN ({marks}) AND sig IS NOT NULL", (app, item_id, *self.TIDY_STATES)):
+            t = f["tidy_sig"] or ""
+            if t == f["sig"] or (t == "dubbarr:" + f["sig"] and time.time() - (f["tidy_ts"] or 0) < 86400):
+                continue  # done, or Dubbarr took it on in the last day
+            self.enqueue("tidy", app, f["file_id"])
+
+    def tidy_plan(self, f, local):
+        """What to remove so only your language's subtitles stay (plus "also keep" languages):
+        one regular, one SDH, one forced. Returns (embedded [(track, why)], sidecars [(file, why)]).
+
+        * Other languages: embedded tracks and files next to the video. Untagged ones are kept.
+        * Your language: once Subarr has a subtitle that checked out, other regular tracks of your language
+          are duplicates (or the bad one it replaced) and go. Without one that checked out, they all stay:
+          there's no telling which works. SDH and forced: one embedded track each, the checked one first."""
+        info = media.probe(local)
+        if not info:
+            return [], []
+        keep, target = self.keep_langs(), languages.primary()
+        src = db.jload(f.get("source"), {}) or {}
+        good = f["status"] in OK_STATES
+        emb, side = [], []
+
+        def label(s):
+            return languages.name(s["lang"]) + (" forced" if s.get("forced") else "") + (" SDH" if s.get("sdh") else "")
+
+        def role(s):
+            return "forced" if s.get("forced") else "sdh" if s.get("sdh") else "regular"
+
+        mine = {}
+        for s in info["subs"]:
+            if s["lang"] and s["lang"] not in keep:
+                emb.append((s, f"{label(s)} subtitles"))
+            elif s["lang"] == target:
+                mine.setdefault(role(s), []).append(s)
+        good_role = None
+        for sc in media.sidecars(local):
+            if sc["lang"] and sc["lang"] not in keep:
+                side.append((sc, f"{label(sc)} subtitle file"))
+            elif good and src.get("kind") == "sidecar" and os.path.realpath(sc["path"]) == os.path.realpath(src.get("path") or ""):
+                good_role = role(sc)
+        checked_n = src.get("n") if good and src.get("kind") in ("embedded", "image") else None
+        if checked_n is not None:
+            good_role = next((role(s) for s in info["subs"] if s["n"] == checked_n), None)
+        for r, tracks in mine.items():
+            checked = [s for s in tracks if s["n"] == checked_n]
+            if r == "regular" and good_role != "regular":
+                continue  # no regular track that checked out: leave them all
+            if r == good_role:
+                keepers = checked  # the one that checked out (a file next to the video: none of these)
+            elif len(tracks) > 1:
+                keepers = [checked[0] if checked else
+                           sorted(tracks, key=lambda s: (not s["default"], not s.get("text"), s["n"]))[0]]
+            else:
+                continue
+            emb += [(s, f"extra {label(s)} subtitles") for s in tracks if s not in keepers]
+        return emb, side
+
+    def job_tidy(self, app, file_id):
+        f = db.q1("SELECT * FROM files WHERE app=? AND file_id=?", (app, file_id))
+        if not f or not settings.get("subs_only_mine") or settings.get("dry_run") or f["status"] not in self.TIDY_STATES:
+            return
+        item = db.q1("SELECT * FROM items WHERE app=? AND item_id=?", (app, f["item_id"])) or {}
+        if not item.get("enabled"):
+            return
+        local = settings.map_path(f["path"])
+        sig = local_sig(local)
+        if not sig:
+            return
+        name = f"{item.get('title', '?')} {f['label'] if app == 'sonarr' else ''}".strip()
+        emb, side = self.tidy_plan(f, local)
+        done, notes, handed = [], [], False
+        for sc, why in side:
+            try:
+                writer.remove_sidecar(app, f["item_id"], file_id, sc["path"], why)
+                done.append(f"{why} ({os.path.basename(sc['path'])})")
+            except OSError as e:
+                notes.append(f"kept {os.path.basename(sc['path'])}: {e}")
+        if emb:
+            whys = ", ".join(w for _, w in emb)
+            tracks = [{"n": s["n"], "codec": s["codec"], "lang": s["lang"], "title": s["title"], "why": w}
+                      for s, w in emb]
+            if peer.request_strip(app, file_id, f["path"], tracks):
+                handed = True
+                done.append(f"asked Dubbarr to remove {whys} in its next remux")
+            else:
+                try:
+                    writer.remove_embedded(app, f["item_id"], file_id, local, [s["n"] for s, _ in emb])
+                    done.append(f"removed {whys} from the video (no re-encode; original kept)")
+                except Exception as e:  # noqa: BLE001
+                    notes.append(f"kept {whys}: {e}")
+        new_sig = local_sig(local)
+        upd = {"tidy_sig": ("dubbarr:" + sig) if handed else new_sig, "tidy_ts": time.time()}
+        if new_sig != sig and f["sig"] == sig:
+            # Subarr's own remux: the subtitle verdict still stands; renumber the checked track
+            upd["sig"] = new_sig
+            src = db.jload(f.get("source"), {}) or {}
+            if src.get("kind") in ("embedded", "image") and src.get("n") is not None:
+                src["n"] -= sum(1 for s, _ in emb if s["n"] < src["n"])
+                upd["source"] = json.dumps(src)
+        db.x("UPDATE files SET " + ", ".join(f"{k}=?" for k in upd) + " WHERE app=? AND file_id=?",
+             (*upd.values(), app, file_id))
+        if done or notes:
+            db.log("info" if not notes else "error", f"Tidied subtitles: {name}", "; ".join(done + notes).capitalize() + ".",
+                   app, f["item_id"], file_id)
+        if done and not handed:
+            plex.refresh(f["path"])
 
     # ------------------------------------------------------------- generating
     def queue_generation(self, app, file_id, name, why, manual=False, model=None):

@@ -16,3 +16,4 @@ Press **Test** on both sides.
 - **No dub? Subtitles first.** Files Dubbarr finds without audio in your language depend on their subtitles, so Subarr checks those first, and fixes or generates as usual even if the show isn't monitored here (Settings → *Look after files with no dub*).
 - **They take turns.** Both can rewrite a video (Dubbarr strips extra tracks; Subarr can strip a bad embedded subtitle), so each asks the other first and waits if the other is busy with that file.
 - **Files Dubbarr is replacing** are skipped until the new file arrives.
+- **One subtitle choice for both.** Subarr's *Keep only my language's subtitles* (and *Also keep*) decides which subtitles Dubbarr keeps when it remuxes, and Subarr hands Dubbarr the extra or bad tracks to remove in the same remux. See [[Subtitle Clean-up]]. This needs a Dubbarr version that supports it; with an older one, each app does its own part.

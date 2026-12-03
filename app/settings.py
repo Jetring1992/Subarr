@@ -27,6 +27,9 @@ DEFAULTS = {
     "assume_untagged_sidecar": True,   # a sidecar with no language in its name counts as your language
     "check_forced": False,
     "trust_disc_subs": True,           # picture subtitles (PGS/VobSub) count as good unless their timing is clearly off             # forced subtitles only cover a few lines: skipped by default
+    # subtitle clean-up: keep only your language (one regular, one SDH, one forced) plus "also keep" languages
+    "subs_only_mine": True,
+    "subs_also_keep": "",
     "remove_bad_embedded": False,      # remux out an embedded track that was out of sync (sidecar written instead)
     "output_tag": "",                  # extra name part for files Subarr writes, e.g. "subarr" -> Show.en.subarr.srt
     # bazarr: try a better human-made subtitle before generating

@@ -59,11 +59,13 @@
   {{ tog('anime_auto_generate', 'Let Whisper generate for anime on its own', "Off: for anime only Bazarr is asked automatically (human subtitles are much better than Whisper's translation); Generate still works when you press it.") }}
   {{ inp('anime_dub_tolerance', 'Anime: allowed gap when only a dub can be checked (seconds)', 'number', "With no Japanese track, the timing is checked against the dub, whose lines are close to the original's but not exact. Default 0.75.") }}
   {{ tog('check_forced', 'Also check forced subtitles', 'Forced tracks only cover signs and foreign lines, so there is usually too little to check.') }}
+  {{ tog('subs_only_mine', 'Keep only my language\'s subtitles', "For monitored shows and movies: remove subtitles in other languages (embedded tracks and files next to the video), and extra copies of your language, so what's left is one regular, one SDH and one forced. Once a subtitle checks out, other regular ones in your language go too, including a bad one Subarr replaced. Untagged subtitles are kept. Remux only, never re-encoded; originals are kept for Restore. With Dubbarr connected, Dubbarr follows this too and does the remux. Turn off to keep every subtitle.") }}
+  {{ inp('subs_also_keep', 'Also keep subtitles in', help='Languages to keep besides yours, e.g. "jpn" or "Japanese, Spanish". Empty: only yours.') }}
   {{ tog('remove_bad_embedded', 'Remove bad embedded tracks', 'When an embedded subtitle (text or Blu-ray PGS) was found to be out of sync or wrong and Subarr has written a replacement, remux the video without it. No re-encode, about a minute per file; needs free space the size of the file. Never removes a track that checked out fine. Skipped for files still seeding.') }}
   {{ inp('output_tag', 'Extra name for files Subarr writes (optional)', help='e.g. "subarr" gives Show.en.subarr.srt. Leave empty for Show.en.srt, which every player understands.') }}
   {{ inp('scan_interval_min', 'Library scan every (minutes)', 'number') }}
   {{ inp('backup_days', 'Keep original subtitles for (days)', 'number') }}
-  {{ inp('video_backup_days', 'Keep original videos for (days)', 'number', 'Only used when a bad embedded track was removed. Each one is a full copy of the episode, so this is shorter.') }}
+  {{ inp('video_backup_days', 'Keep original videos for (days)', 'number', 'Used when Subarr removes subtitle tracks from a video. Each one is a full copy of the episode, so this is shorter.') }}
   <p class="sub">{% if media_writable %}<span class="g">Media is writable:</span> fixing and generating will work.{% else %}<span class="r">Media looks read-only:</span> checking works, but fixing and generating need the media folder mounted read/write.{% endif %}</p>
 </div>
 

@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from . import arr, asr, auth, bazarr, db, languages, notify, peer, settings, vocab
 from .engine import engine
 
-__version__ = "0.11.0"
+__version__ = "0.12.0"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -196,7 +196,8 @@ def job_label(job):
     if not job:
         return ""
     names = {"full_scan": "Syncing library", "check": "Checking", "check_now": "Checking", "fix_now": "Fixing",
-             "generate": "Generating", "generate_now": "Generating", "sync_item": "Syncing", "restore": "Restoring"}
+             "generate": "Generating", "generate_now": "Generating", "sync_item": "Syncing", "restore": "Restoring",
+             "tidy": "Tidying subtitles"}
     lab = names.get(job[0], job[0])
     if len(job) >= 3 and job[0] != "sync_item":
         f = db.q1("SELECT f.label, i.title, f.app FROM files f JOIN items i ON i.app=f.app AND i.item_id=f.item_id "
@@ -593,7 +594,13 @@ async def api_items(request: Request, action: str):
 
 @app.get("/api/peer/hello")
 def peer_hello():
-    return {"app": peer.ME, "version": __version__}
+    return {"app": peer.ME, "version": __version__, "features": ["subs_policy"]}
+
+
+@app.get("/api/peer/subs_policy")
+def peer_subs_policy():
+    """For Dubbarr: which subtitle languages to keep when it remuxes. Subarr owns this choice."""
+    return {"keep_all": not settings.get("subs_only_mine"), "languages": sorted(engine.keep_langs())}
 
 
 @app.get("/api/peer/files")
@@ -721,7 +728,7 @@ SETTING_TYPES = {
     "sonarr_url": str, "sonarr_api_key": str, "radarr_url": str, "radarr_api_key": str,
     "auth_method": str, "auth_required": str, "dry_run": bool, "scan_interval_min": int, "path_mappings": str,
     "subtitle_language": str, "monitor_new": bool, "auto_fix": bool, "auto_generate_missing": bool, "auto_generate_bad": bool,
-    "assume_untagged_sidecar": bool, "check_forced": bool, "trust_disc_subs": bool, "remove_bad_embedded": bool, "output_tag": str,
+    "assume_untagged_sidecar": bool, "check_forced": bool, "trust_disc_subs": bool, "remove_bad_embedded": bool, "subs_only_mine": bool, "subs_also_keep": str, "output_tag": str,
     "check_clips": int, "min_clips": int, "clip_seconds": int, "sync_tolerance": float, "skip_edges_sec": int,
     "whisper_device": str, "check_model": str, "generate_model": str, "cpu_threads": int, "quiet_hours": str,
     "check_hours": str, "check_days": list,

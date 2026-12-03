@@ -22,6 +22,7 @@ It starts in **dry-run mode** (report only) and with **nothing monitored**, so n
 | Use Bazarr with it | [[Bazarr]] |
 | Get better generated subtitles | [[Generating Subtitles]] |
 | Handle anime (translated subtitles, dubs) | [[Anime]] |
+| Keep only English (and SDH) subtitles | [[Subtitle Clean-up]] |
 | Pair it with Dubbarr | [[Dubbarr]] |
 | Keep it from hogging the server | [[Schedule and Performance]] |
 | Look up a setting | [[Settings Reference]] |
