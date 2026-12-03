@@ -90,6 +90,20 @@
   if (selall) selall.addEventListener("change", () => { $$(".sel").forEach((c) => (c.checked = selall.checked)); selUpdate(); });
   $$(".sel").forEach((c) => c.addEventListener("change", selUpdate));
 
+  // ---------------------------------------------------------- Regenerate menus float above the table
+  document.addEventListener("toggle", (e) => {
+    const d = e.target;
+    if (!d.classList || !d.classList.contains("regen") || !d.open) return;
+    $$("details.regen[open]").forEach((o) => { if (o !== d) o.open = false; });
+    const m = $(".menu", d), r = d.querySelector("summary").getBoundingClientRect();
+    m.style.position = "fixed";
+    const w = m.offsetWidth || 260;
+    m.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 12)) + "px";
+    const below = r.bottom + 6, h = m.offsetHeight || 200;
+    m.style.top = (below + h > window.innerHeight ? Math.max(8, r.top - h - 6) : below) + "px";
+  }, true);
+  window.addEventListener("scroll", () => $$("details.regen[open]").forEach((o) => { o.open = false; }), { passive: true });
+
   // ---------------------------------------------------------- per-show word list
   const sw = $("#save-words");
   if (sw) sw.addEventListener("click", async () => {

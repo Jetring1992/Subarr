@@ -207,6 +207,7 @@ def fake_transcribe(samples, model, language=None, task="transcribe", full=False
     if full:
         state["t0"] = 0.0
         state["hotwords"] = hotwords
+        state["model"] = model
     return fw(samples, language)
 
 
@@ -339,6 +340,25 @@ with TestClient(app, base_url="http://localhost") as c:
     drain()
     hw = state.get("hotwords") or ""
     check(hw.startswith("Nakamura, Odessa") and "Test Show" in hw, f"Whisper got the name hints: {hw!r}")
+
+    # ---- Regenerate with a bigger model: uses the ORIGINAL subtitle, not Subarr's own earlier output
+    r = c.get("/item/sonarr/1")
+    check("Regenerate" in r.text and "suggested" in r.text, "Regenerate menu shown on generated episodes")
+    before8 = open(stem[8] + ".en.srt").read()
+    c.post("/api/files/regenerate", headers=H, json={"app": "sonarr", "ids": [108], "model": "large-v3"})
+    drain()
+    f8b = fstat(8)
+    src8 = db.jload(f8b["source"], {})
+    check(state.get("model") == "large-v3" and src8.get("model") == "large-v3", "E08 regenerated with large-v3")
+    g8b = subs.load(stem[8] + ".en.srt")
+    check(any("captian" in cue.text for cue in g8b.cues) and "line by line" in f8b["detail"],
+          "E08 regenerate re-used the original subtitle's lines (not Subarr's own output)")
+    ch8 = db.q("SELECT * FROM changes WHERE file_id=108 AND status='active' ORDER BY id")
+    c.post(f"/api/changes/{ch8[-1]['id']}/restore", headers=H, json={})
+    drain()
+    check(open(stem[8] + ".en.srt").read() == before8, "Restore after regenerating goes back to the previous version")
+    c.post("/api/files/regenerate", headers=H, json={"app": "sonarr", "ids": [103], "model": "nope"})
+    check(fstat(3)["status"] == "generated", "an unknown model is refused")
 
     # ---- nothing re-checks in a loop after Subarr's own writes
     engine.sync_files("sonarr", 1)

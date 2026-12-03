@@ -4,7 +4,19 @@
 {%- set cls = 'btn sm' if small else 'btn' -%}
 <button class="{{ cls }}" data-post="/api/files/check" data-body='{"app":"{{ app_name }}","ids":{{ g.all|tojson }}}' title="Check every file in {{ where }} again">Check all</button>
 {%- if g.fix %} <button class="{{ cls }} pri" data-post="/api/files/fix" data-body='{"app":"{{ app_name }}","ids":{{ g.fix|tojson }}}' data-confirm="Re-time the {{ g.fix|length }} out-of-sync subtitle(s) in {{ where }}?" title="Re-time the files that are out of sync">Fix all ({{ g.fix|length }})</button>{% endif %}
+{%- if g.regen %} {{ regenmenu(g.regen, '', 'Regenerate all (' ~ g.regen|length ~ ')', small) }}{% endif %}
 {%- if g.gen %} <button class="{{ cls }}" data-post="/api/files/replace" data-body='{"app":"{{ app_name }}","ids":{{ g.gen|tojson }}}' data-confirm="Get new subtitles for the {{ g.gen|length }} file(s) in {{ where }} that are missing one or can't be fixed?{{ ' Bazarr is asked first, then Whisper.' if bazarr_on else '' }} On a CPU generating can take a while." title="Files that are missing a subtitle or can't be fixed{{ ': Bazarr first, then Whisper' if bazarr_on }}">Generate all ({{ g.gen|length }})</button>{% endif %}
+{%- endmacro %}
+{% macro regenmenu(ids, used, label, small) -%}
+<details class="tbmenu regen"><summary class="btn{{ ' sm' if small }}" title="Make it again with another Whisper model">{{ label }} ▾</summary>
+  <div class="menu">
+    {%- set sug = suggest_model(used) %}
+    {% for m, why in REGEN_MODELS %}
+    <button type="button" data-post="/api/files/regenerate" data-body='{"app":"{{ app_name }}","ids":{{ ids|tojson }},"model":"{{ m }}"}' data-confirm="Regenerate {{ ids|length }} subtitle{{ 's' if ids|length != 1 }} with the {{ m }} model? The current version is kept, so Restore original can go back to it.">
+      <b>{{ m }}</b>{% if m == sug %} <span class="g">suggested</span>{% endif %}{% if m == used %} <span class="sub" style="display:inline">(used last time)</span>{% endif %}<br><small>{{ why }}</small></button>
+    {% endfor %}
+  </div>
+</details>
 {%- endmacro %}
 {% block content %}
 <div class="hero">
@@ -45,7 +57,7 @@
         {% if f.src.kind == 'sidecar' %}<div class="sub">File: {{ f.src.path|basename }}</div>
         {% elif f.src.kind == 'image' %}<div class="sub">Embedded picture track {{ f.src.n + 1 }}{% if f.src.title %} “{{ f.src.title }}”{% endif %} ({{ f.src.codec }})</div>
         {% elif f.src.kind == 'embedded' %}<div class="sub">Embedded track {{ f.src.n + 1 }}{% if f.src.title %} “{{ f.src.title }}”{% endif %} ({{ f.src.codec }})</div>{% endif %}
-        {% if f.src.written %}<div class="sub">Wrote: {{ f.src.written|basename }}</div>{% endif %}
+        {% if f.src.written %}<div class="sub">Wrote: {{ f.src.written|basename }}{% if f.ours and f.model %} · made with the {{ f.model }} model{% endif %}</div>{% endif %}
         {% if f.v.windows %}
         <details data-key="spots-{{ f.file_id }}"><summary class="sub">Spots checked ({{ f.v.windows|selectattr('status','equalto','ok')|list|length }} of {{ f.v.windows|length }} usable, {{ f.v.mode }} mode)</summary>
           <table class="mini"><tbody>
@@ -59,6 +71,7 @@
         {% if f.status == 'out_of_sync' %}<button class="btn sm pri" data-post="/api/files/fix" data-body='{{ ids }}'>Fix</button>{% endif %}
         {% if bazarr_on and f.status in ('bad','missing','image_only','review','out_of_sync','trusted') %}<button class="btn sm" data-post="/api/files/bazarr" data-body='{{ ids }}' title="Ask Bazarr for another subtitle and check each one">Try Bazarr</button>{% endif %}
         {% if f.status in ('bad','missing','image_only','review','out_of_sync','in_sync','trusted','replaced') %}<button class="btn sm" data-post="/api/files/generate" data-body='{{ ids }}' data-confirm="Generate a new subtitle with Whisper? On a CPU this can take a while.">Generate</button>{% endif %}
+        {% if f.ours and f.status in ('generated', 'fixed') %}{{ regenmenu([f.file_id], f.model, 'Regenerate', True) }}{% endif %}
         {% if f.change %}<button class="btn sm danger" data-post="/api/changes/{{ f.change.id }}/restore" data-confirm="Put the original subtitle back?">Restore original</button>{% endif %}
         {% if f.status not in ('ignored',) %}<button class="btn sm" data-post="/api/files/ignore" data-body='{{ ids }}' title="Leave this file alone">Ignore</button>{% endif %}
       </td>

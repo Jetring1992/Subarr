@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from . import arr, asr, auth, bazarr, db, languages, notify, settings, vocab
 from .engine import engine
 
-__version__ = "0.7.0"
+__version__ = "0.7.1"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -97,6 +97,23 @@ templates.env.globals["STATUS"] = STATUS
 templates.env.globals["TABS"] = TABS
 templates.env.globals["version"] = __version__
 templates.env.globals["lang_choices"] = languages.choices
+# Regenerate menu: biggest first. "next bigger than the one used" is marked as the suggestion.
+REGEN_MODELS = [("large-v3", "Most accurate; best for translating"), ("large-v3-turbo", "Nearly as good, faster"),
+                ("small", "Quickest")]
+LADDER = ["tiny", "base", "small", "medium", "large-v3-turbo", "large-v3"]
+
+
+def suggest_model(used):
+    try:
+        i = LADDER.index(used)
+    except ValueError:
+        return "large-v3-turbo"
+    nxt = [m for m in LADDER[i + 1:] if m in dict(REGEN_MODELS)]
+    return nxt[0] if nxt else ""
+
+
+templates.env.globals["REGEN_MODELS"] = REGEN_MODELS
+templates.env.globals["suggest_model"] = suggest_model
 
 
 # ------------------------------------------------------------------ middleware
@@ -408,8 +425,17 @@ def item_page(request: Request, app_name: str, item_id: int):
         f["change"] = changes.get(f["file_id"])
         seasons.setdefault(f["season"] if app_name == "sonarr" else 0, []).append(f)
 
+    for f in files:
+        m = f["src"].get("model")
+        if not m and f["src"].get("kind") in ("generated", "realigned"):
+            hit = re.search(r"([\w.-]+) model", f.get("detail") or "")
+            m = hit.group(1) if hit else ""
+        f["model"] = m or ""
+        f["ours"] = f["src"].get("kind") in ("generated", "realigned")
+
     def groups(fs):
-        return {"all": [f["file_id"] for f in fs],
+        return {"regen": [f["file_id"] for f in fs if f.get("ours") and f["status"] in ("generated", "fixed")],
+                "all": [f["file_id"] for f in fs],
                 "fix": [f["file_id"] for f in fs if f["status"] in RESYNC],
                 "gen": [f["file_id"] for f in fs if f["status"] in NEEDS_NEW]}
     bulk = {k: groups(v) for k, v in seasons.items()}
@@ -537,7 +563,8 @@ async def api_files(request: Request, action: str):
     if not app_name or not ids:
         return JSONResponse({"error": "nothing selected"}, 400)
     dry = settings.get("dry_run")
-    if action in ("fix", "generate", "bazarr", "replace") and dry:
+    model = str(data.get("model") or "")
+    if action in ("fix", "generate", "bazarr", "replace", "regenerate") and dry:
         return JSONResponse({"error": "Dry run is on. Turn it off in Settings to let Subarr change files."}, 400)
     for fid in ids:
         if action == "check":
@@ -549,6 +576,12 @@ async def api_files(request: Request, action: str):
             db.x("UPDATE files SET status='gen_queued', detail='Queued for generation.' WHERE app=? AND file_id=?",
                  (app_name, fid))
             engine.enqueue("generate_now", app_name, fid)
+        elif action == "regenerate":
+            if model not in asr.MODELS:
+                return JSONResponse({"error": "Pick a model."}, 400)
+            db.x("UPDATE files SET status='gen_queued', detail=? WHERE app=? AND file_id=?",
+                 (f"Queued: regenerating with the {model} model.", app_name, fid))
+            engine.enqueue("generate_now", app_name, fid, model, True)
         elif action == "replace":
             f = db.q1("SELECT f.status, f.label, i.title FROM files f JOIN items i ON i.app=f.app AND "
                       "i.item_id=f.item_id WHERE f.app=? AND f.file_id=?", (app_name, fid))

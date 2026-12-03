@@ -668,10 +668,27 @@ class Engine:
                (db.q1("SELECT item_id FROM files WHERE app=? AND file_id=?", (app, file_id)) or {}).get("item_id"),
                file_id)
 
-    def job_generate_now(self, app, file_id):
-        self.job_generate(app, file_id, manual=True)
+    def job_generate_now(self, app, file_id, model=None, regen=False):
+        self.job_generate(app, file_id, manual=True, model=model, regen=regen)
 
-    def job_generate(self, app, file_id, manual=False):
+    def original_subtitle(self, local, orig, target):
+        """The subtitle that was there before Subarr changed anything (for names and its own lines)."""
+        if not orig:
+            return None
+        try:
+            if orig.get("kind") == "sidecar" and orig.get("backup") and os.path.isfile(orig["backup"]):
+                with open(orig["backup"], "rb") as fh:
+                    return subs.parse(subs.decode(fh.read()), subs.fmt_of(orig.get("path") or orig["backup"]))
+            if orig.get("kind") == "embedded":
+                info = media.probe(local) or {"subs": []}
+                s = info["subs"][orig["n"]] if orig["n"] < len(info["subs"]) else None
+                if s and s["codec"] == orig.get("codec") and s["lang"] == target:  # still the same track
+                    return self.load_sub(local, orig)
+        except Exception:  # noqa: BLE001
+            return None
+        return None
+
+    def job_generate(self, app, file_id, manual=False, model=None, regen=False):
         f = db.q1("SELECT * FROM files WHERE app=? AND file_id=?", (app, file_id))
         if not f or f["status"] != "gen_queued":
             return
@@ -688,6 +705,9 @@ class Engine:
             return self.refresh_item(app, f["item_id"])
         target = ch["target"]
         src = ch["source"]
+        prev = db.jload(f.get("source"), {}) or {}
+        ours = prev.get("kind") in ("generated", "realigned")
+        regen = regen or ours
         audio = ch["audio"][0]
         if audio["lang"] != target and len(ch["audio"]) > 1:
             audio = ch["audio"][-1]  # the main track; translate from it
@@ -695,8 +715,14 @@ class Engine:
         if not writer.writable(path):
             self._set(app, file_id, status="error", detail="Subarr can't write next to the video (media read-only?).")
             return self.refresh_item(app, f["item_id"])
-        old = None
-        if src and src["kind"] in ("sidecar", "embedded"):
+        old, orig = None, None
+        if regen:
+            # the subtitle next to the video is Subarr's own earlier output: borrowing names or lines from it
+            # would copy its mistakes. Go back to what was there before Subarr touched the file.
+            orig = prev.get("orig")
+            old = self.original_subtitle(local, orig, target)
+        elif src and src["kind"] in ("sidecar", "embedded"):
+            orig = dict(src)
             try:
                 old = self.load_sub(local, src)
             except Exception:  # noqa: BLE001 - no old text to borrow from: fine
@@ -710,7 +736,7 @@ class Engine:
             self._set(app, file_id, status="error", detail="Couldn't read the audio.")
             return self.refresh_item(app, f["item_id"])
         try:
-            sub, info = generate.generate(samples, audio["lang"], target, hotwords=hints, old=old)
+            sub, info = generate.generate(samples, audio["lang"], target, model=model, hotwords=hints, old=old)
         except generate.GenerateError as e:
             self._set(app, file_id, status="review", detail=str(e))
             db.log("review", f"Couldn't generate {name}", str(e), app, f["item_id"], file_id)
@@ -718,7 +744,10 @@ class Engine:
         del samples
         # the bad subtitle (if it was a file) is moved aside so players don't pick it
         replace = []
-        if src and src["kind"] == "sidecar":
+        if regen:
+            if prev.get("written") and os.path.isfile(prev["written"]):
+                replace.append(prev["written"])  # the earlier version goes to the backup: Restore steps back to it
+        elif src and src["kind"] == "sidecar":
             replace.append(src["path"])
         realigned = info.get("realigned")
         if realigned and sub.fmt != "srt":
@@ -735,10 +764,19 @@ class Engine:
             msg = (f"Generated {info['lines']} lines ({how} with the {info['model']} model, {took / 60:.0f} min)."
                    + (f" Name hints: {hints[:120]}{'…' if len(hints) > 120 else ''}." if hints else "")
                    + (" The old subtitle was moved to the backup folder." if replace else ""))
-        msg += self.strip_if_bad(app, f, local, src)
+        if regen:
+            msg = "Regenerated. " + msg.replace(" The old subtitle was moved to the backup folder.", "") + \
+                " The previous version was kept (Restore original goes back to it)."
+        else:
+            msg += self.strip_if_bad(app, f, local, src)
+            if orig and orig.get("kind") == "sidecar":
+                ch_row = db.q1("SELECT extra FROM changes WHERE id=?", (cid,)) or {}
+                for o, bak in (db.jload(ch_row.get("extra"), {}) or {}).get("moved") or []:
+                    if o == orig.get("path"):
+                        orig["backup"] = bak
         self._set(app, file_id, status="fixed" if realigned else "generated", detail=msg, sig=local_sig(local),
                   source=json.dumps({"kind": "realigned" if realigned else "generated", "written": path,
-                                     "change": cid, "lang": target}))
+                                     "change": cid, "lang": target, "model": info["model"], "orig": orig}))
         what = "Re-timed line by line" if realigned else "Generated subtitles for"
         db.log("fixed" if realigned else "generated", f"{what} {name}", msg, app, f["item_id"], file_id)
         notify.send("fixed" if realigned else "generated", f"{what} {name}", msg)
