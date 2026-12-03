@@ -56,8 +56,9 @@
     <select class="input" name="whisper_device" {{ 'disabled' if s.whisper_device_from_env }}>{% for d in ('auto','cpu','cuda') %}<option {{ 'selected' if s.whisper_device == d }}>{{ d }}</option>{% endfor %}</select></label>
   <label class="field">Model for sync checks <small>small is the sweet spot; base is faster but matches fewer words.</small>
     <select class="input" name="check_model">{% for m in models %}<option {{ 'selected' if s.check_model == m }}>{{ m }}</option>{% endfor %}</select></label>
-  <label class="field">Model for generating subtitles <small>large-v3-turbo is the best quality; on a CPU it's roughly 3× slower than small.</small>
-    <select class="input" name="generate_model">{% for m in models %}<option {{ 'selected' if s.generate_model == m }}>{{ m }}</option>{% endfor %}</select></label>
+  <label class="field">Model for generating subtitles
+    <small>Bigger models make fewer mistakes. If generated subtitles get the phrasing wrong (like "into" where it should be "in two"), use a bigger model for more accuracy: large-v3-turbo (fast on a GPU) or large-v3 (the most accurate, and the best one for translating foreign audio into English). On a CPU, large models are several times slower than small. auto = large-v3-turbo with a GPU, small on a CPU.</small>
+    <select class="input" name="generate_model">{% for m in gen_models %}<option {{ 'selected' if s.generate_model == m }}>{{ m }}</option>{% endfor %}</select></label>
   {{ inp('cpu_threads', 'CPU threads (0 = automatic)', 'number', 'Lower this to leave cores free for Plex.') }}
   {{ inp('max_line_chars', 'Characters per subtitle line', 'number') }}
 </div>

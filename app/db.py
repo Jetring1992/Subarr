@@ -35,7 +35,8 @@ CREATE TABLE IF NOT EXISTS bazarr_tried (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, app TEXT, file_id INTEGER, key TEXT, what TEXT);
 CREATE INDEX IF NOT EXISTS bazarr_tried_file ON bazarr_tried(app, file_id);
 """
-MIGRATIONS = ["ALTER TABLE files ADD COLUMN ep_ids TEXT"]
+MIGRATIONS = ["ALTER TABLE files ADD COLUMN ep_ids TEXT", "ALTER TABLE files ADD COLUMN ep_title TEXT",
+              "ALTER TABLE items ADD COLUMN words TEXT"]
 
 _lock = threading.RLock()
 _conn = None

@@ -71,6 +71,11 @@
 {% else %}
 <div class="card empty">No files yet. Subarr picks them up on the next sync{% if not item.enabled %} (this {{ 'show' if app_name == 'sonarr' else 'movie' }} isn't monitored){% endif %}.</div>
 {% endfor %}
+<div class="card pad"><h2>Names &amp; words for Whisper</h2>
+  <p class="sub">When Subarr generates subtitles for this {{ 'show' if app_name == 'sonarr' else 'movie' }}, Whisper is told these spellings first. It already picks up names from the old subtitle and the {{ 'show and episode titles' if app_name == 'sonarr' else 'title' }}; add anything it still gets wrong. Commas or one per line.</p>
+  <textarea class="input" id="words" rows="3" placeholder="e.g. Hiro Nakamura, Claire Bennet, Odessa">{{ item.words or '' }}</textarea>
+  <div style="margin-top:8px"><button type="button" class="btn sm" id="save-words" data-url="/api/items/{{ app_name }}/{{ item.item_id }}/words">Save words</button></div>
+</div>
 {% if log %}
 <div class="card pad"><h2>History</h2>
 {% for r in log %}<div class="log"><span class="dot k-{{ r.kind }}"></span><div><b>{{ r.title }}</b> <span class="sub" style="display:inline">{{ r.ts|dt }}</span><div class="sub">{{ r.message }}</div></div></div>{% endfor %}

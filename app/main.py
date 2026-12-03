@@ -13,10 +13,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import arr, asr, auth, bazarr, db, languages, notify, settings
+from . import arr, asr, auth, bazarr, db, languages, notify, settings, vocab
 from .engine import engine
 
-__version__ = "0.6.2"
+__version__ = "0.7.0"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -455,7 +455,7 @@ def _media_writable():
 def settings_page(request: Request):
     base = str(request.base_url).rstrip("/")
     return render(request, "settings.html", s=settings.all_public(), base_url=base, media_writable=_media_writable(),
-                  whisper_ok=asr.available(), cuda=asr.cuda_ok(), models=asr.MODELS,
+                  whisper_ok=asr.available(), cuda=asr.cuda_ok(), models=asr.MODELS, gen_models=asr.GEN_MODELS,
                   username=(db.q1("SELECT username FROM users") or {}).get("username", ""),
                   events=notify.EVENTS, welcome=request.query_params.get("welcome"))
 
@@ -520,6 +520,14 @@ async def api_items(request: Request, action: str):
             engine.enqueue("sync_item", app_name, i)
         return {"ok": True}
     return JSONResponse({"error": "unknown action"}, 400)
+
+
+@app.post("/api/items/{app_name}/{item_id}/words")
+async def api_words(request: Request, app_name: str, item_id: int):
+    data = await body(request)
+    words = "\n".join(vocab.parse_list(str(data.get("words") or "")))
+    db.x("UPDATE items SET words=? WHERE app=? AND item_id=?", (words, app_name, item_id))
+    return {"ok": True, "count": len(vocab.parse_list(words))}
 
 
 @app.post("/api/files/{action}")
@@ -620,7 +628,7 @@ async def api_settings(request: Request):
             continue
         if (k == "auth_method" and v not in ("forms", "basic", "external")) or \
            (k == "auth_required" and v not in ("enabled", "disabled_for_local")) or \
-           (k in ("check_model", "generate_model") and v not in asr.MODELS) or \
+           (k == "check_model" and v not in asr.MODELS) or (k == "generate_model" and v not in asr.GEN_MODELS) or \
            (k == "whisper_device" and v not in ("auto", "cpu", "cuda")) or \
            (k == "subtitle_language" and v not in languages.LANGS) or \
            (k in ("quiet_hours", "check_hours") and v and not re.match(r"^\d{1,2}-\d{1,2}$", v)) or \

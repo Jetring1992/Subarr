@@ -16,6 +16,15 @@ MODEL_DIR = os.environ.get("WHISPER_MODEL_DIR", "/opt/whisper")          # baked
 EXTRA_MODEL_DIR = os.path.join(os.environ.get("SUBARR_CONFIG", "/config"), "models")  # other sizes, downloaded once
 SR = 16000
 MODELS = ("tiny", "base", "small", "medium", "large-v3-turbo", "large-v3")
+GEN_MODELS = ("auto",) + MODELS
+
+
+def generate_model():
+    """The model for full generation. "auto": large-v3-turbo with a GPU, small on a CPU."""
+    m = settings.get("generate_model") or "auto"
+    if m == "auto":
+        return "large-v3-turbo" if device() == "cuda" else "small"
+    return m
 
 
 @dataclass
@@ -89,10 +98,10 @@ class WhisperBackend:
         opts = VadOptions(min_silence_duration_ms=min_silence_ms, speech_pad_ms=100, min_speech_duration_ms=150)
         return [(s["start"] / SR, s["end"] / SR) for s in get_speech_timestamps(samples, opts)]
 
-    def transcribe(self, samples, model_name, language=None, task="transcribe", full=False):
+    def transcribe(self, samples, model_name, language=None, task="transcribe", full=False, hotwords=None):
         m = self.model(model_name)
         segs, info = m.transcribe(
-            samples, language=language, task=task, word_timestamps=True, vad_filter=True,
+            samples, language=language, task=task, word_timestamps=True, vad_filter=True, hotwords=hotwords or None,
             vad_parameters={"min_silence_duration_ms": 500, "speech_pad_ms": 200},
             beam_size=5 if full else 2, condition_on_previous_text=False,
             hallucination_silence_threshold=2.0 if full else None)

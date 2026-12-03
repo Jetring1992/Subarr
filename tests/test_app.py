@@ -60,6 +60,18 @@ eps[5] = os.path.join(SHOW, "Test Show - S01E05.mkv")
 subprocess.run(["ffmpeg", "-v", "error", "-i", os.path.join(build, "episode.mkv"), "-i", emb, "-map", "0", "-map", "1",
                 "-c", "copy", "-metadata:s:s:0", "language=eng", "-y", eps[5]], check=True)
 stem[5] = os.path.splitext(eps[5])[0]
+# E08: right words, timing all over the place (wanders up and down every few lines: no shift/stretch fits)
+eps[8] = os.path.join(SHOW, "Test Show - S01E08.mkv")
+shutil.copy(os.path.join(build, "episode.mkv"), eps[8])
+stem[8] = os.path.splitext(eps[8])[0]
+import random as _r  # noqa: E402
+_rnd, _off, wander = _r.Random(8), 0.0, []
+for k, (s_, e_, t_) in enumerate(truth):
+    if k % 6 == 0:
+        _off = _rnd.choice([-1, 1]) * _rnd.uniform(1.5, 4)
+    wander.append((s_ + _off, e_ + _off, t_))
+with open(stem[8] + ".en.srt", "w") as f:
+    f.write(fixtures.srt(wander).replace("captain", "captian"))
 # E06/E07: Blu-ray picture subtitles (PGS): in sync / 3 s late
 for n, d in ((6, 0.0), (7, 3.0)):
     ps = os.path.join(build, f"pic{n}.sup")
@@ -191,9 +203,10 @@ engine_mod.Engine.clip_fn = clip_fn
 fw = fixtures.fake_whisper(script, state)
 
 
-def fake_transcribe(samples, model, language=None, task="transcribe", full=False):
+def fake_transcribe(samples, model, language=None, task="transcribe", full=False, hotwords=None):
     if full:
         state["t0"] = 0.0
+        state["hotwords"] = hotwords
     return fw(samples, language)
 
 
@@ -301,6 +314,13 @@ with TestClient(app, base_url="http://localhost") as c:
     check("bad-1" in B["blacklist"] and B["downloads"] == 2,
           "E04 Bazarr's higher-scoring wrong pick was blacklisted, its next pick checked and kept")
     check(fstat(3)["status"] == "generated", "E03: nothing on Bazarr, so Whisper generated one")
+    f8 = fstat(8)
+    check(f8["status"] == "fixed" and "line by line" in (f8["detail"] or ""),
+          f"E08 messy timing: old lines kept and re-timed line by line -> {f8['status']}: {f8['detail']}")
+    g8 = subs.load(stem[8] + ".en.srt")
+    e8 = sorted(abs(cue.start - tmap[cue.text]) for cue in g8.cues if cue.text in tmap)
+    check(e8 and e8[int(len(e8) * 0.95)] <= 0.35 and any("captian" in cue.text for cue in g8.cues),
+          f"E08 95% of lines within 0.35s (median {e8[len(e8)//2]:.3f}s, 95th {e8[int(len(e8)*0.95)]:.2f}s) and its own wording kept")
     from app import media
     check(fstat(5)["status"] == "fixed" and os.path.isfile(stem[5] + ".en.srt"),
           f"E05 embedded track re-timed into a .en.srt -> {fstat(5)['detail']}")
@@ -312,6 +332,13 @@ with TestClient(app, base_url="http://localhost") as c:
     g = subs.load(stem[3] + ".en.srt")
     check(len(g.cues) > 50 and all(len(l) <= 42 for cu in g.cues for l in cu.text.split("\n")),
           f"generated subtitle has {len(g.cues)} readable lines")
+
+    # ---- hints: the show's word list and the show title reach Whisper
+    c.post("/api/items/sonarr/1/words", headers=H, json={"words": "Nakamura, Odessa"})
+    c.post("/api/files/generate", headers=H, json={"app": "sonarr", "ids": [103]})
+    drain()
+    hw = state.get("hotwords") or ""
+    check(hw.startswith("Nakamura, Odessa") and "Test Show" in hw, f"Whisper got the name hints: {hw!r}")
 
     # ---- nothing re-checks in a loop after Subarr's own writes
     engine.sync_files("sonarr", 1)

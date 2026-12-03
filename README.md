@@ -14,7 +14,8 @@ It works alongside Bazarr: Bazarr finds and downloads subtitles, and Subarr make
 
   After re-timing, it checks the result again at *new* spots before saving.
 - **Asks Bazarr for a better one first.** When a subtitle can't be fixed, Subarr goes through Bazarr's other subtitles for that file, best score first, and checks each one by listening. It keeps the first one that's in sync, or one it can re-time. A bad one that Bazarr downloaded is blacklisted in Bazarr, so it never comes back. There's a daily download cap, because subtitle sites limit free accounts.
-- **Generates when nothing else works.** It uses Whisper for a wrong-episode or wrong-language subtitle, a mess with no pattern, or no subtitle at all. With English as the target, it can translate foreign audio straight into English subtitles.
+- **Keeps the old lines when it can.** If an old subtitle has the right words but its timing is a mess, Subarr keeps its lines (names, punctuation, song labels) and places each one where it's actually spoken, instead of writing new text.
+- **Generates when nothing else works.** Whisper is given names first: from the old subtitle, the show and episode titles, and a word list you can keep per show. If generated subtitles get phrasing wrong (like "into" where it should be "in two"), use a bigger model for more accuracy: Settings → Whisper → *Model for generating* → `large-v3-turbo` (fast on a GPU) or `large-v3` (the most accurate, and the best for translating into English). It uses Whisper for a wrong-episode or wrong-language subtitle, a mess with no pattern, or no subtitle at all. With English as the target, it can translate foreign audio straight into English subtitles.
 - **Never guesses.** If there isn't enough dialogue to judge (concerts, music-heavy episodes, silence), the file goes to *Needs review* and nothing is changed.
 - **Bulk buttons.** On a show's page, at the top and on each season: **Check all**, **Fix all (n)** (only files that need re-syncing) and **Generate all (n)** (only files missing a subtitle or that can't be fixed; Bazarr is asked first). On posters, an orange triangle (top right) means episodes need re-syncing, and a red triangle (top left) means some need a new subtitle. Both are also filters.
 - **Undo for everything.** Replaced files are moved into a hidden `.subarr-backup` folder next to the video (kept 30 days by default), and **Restore original** puts them back.
@@ -130,7 +131,8 @@ The first scan of a large library takes a while, but only new or changed files a
 ```
 pip install -r requirements.txt          # plus ffmpeg and espeak-ng for the tests
 python -m tests.test_sync                # sync checker on a synthetic episode (no model download)
-python -m tests.test_app                 # whole app: fake Sonarr, real files, engine, web UI
+python -m tests.test_text                # name hints and line-by-line re-timing
+python -m tests.test_app                 # whole app: fake Sonarr and Bazarr, real files, engine, web UI
 ```
 
 Subarr reuses the web app, login, Sonarr/Radarr plumbing and safe-file-swap approach from [Dubbarr](https://github.com/Jetring1992/dubbarr). GPL-3.0.

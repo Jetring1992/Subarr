@@ -2,7 +2,7 @@
 import logging
 import re
 
-from . import asr, languages, settings
+from . import align, asr, languages, settings
 from .subs import Cue, Subtitle
 
 log = logging.getLogger("subarr.generate")
@@ -82,20 +82,28 @@ def wrap(text, max_chars):
     return best
 
 
-def generate(samples, audio_lang, target, model=None, transcribe=None):
-    """Returns (Subtitle, info dict)."""
-    model = model or settings.get("generate_model") or "small"
+def generate(samples, audio_lang, target, model=None, transcribe=None, hotwords=None, old=None):
+    """Returns (Subtitle, info dict).
+
+    hotwords: names and terms Whisper should spell this way. old: the subtitle being replaced; if its lines
+    match what's said (same episode, just badly timed), its own lines are kept and re-timed instead."""
+    model = model or asr.generate_model()
     lang, task = plan(audio_lang, target)
-    tr = (transcribe or asr.backend.transcribe)(samples, model, language=lang, task=task, full=True)
+    run = transcribe or asr.backend.transcribe
+    tr = run(samples, model, language=lang, task=task, full=True, hotwords=hotwords)
     if not audio_lang:
         heard = languages.canonical(tr.language)
         if heard and heard != target:
             if target != "eng":
                 raise GenerateError(f"The audio sounds like {languages.name(heard)}; Whisper can only translate "
                                     "into English.")
-            tr = (transcribe or asr.backend.transcribe)(samples, model, language=tr.language, task="translate",
-                                                        full=True)
+            tr = run(samples, model, language=tr.language, task="translate", full=True, hotwords=hotwords)
             task = "translate"
+    if old is not None:
+        aligned, share = align.realign(old, tr.words)
+        if aligned is not None:
+            return aligned, {"task": task, "heard": tr.language, "lines": len(aligned.cues), "model": model,
+                             "realigned": True, "matched": share}
     cues = build_cues(tr.words, int(settings.get("max_line_chars") or 42))
     if len(cues) < 5:
         raise GenerateError("Whisper heard almost no speech in this file.")

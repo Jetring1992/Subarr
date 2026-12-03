@@ -44,7 +44,7 @@ DEFAULTS = {
     # whisper
     "whisper_device": "auto",          # auto | cpu | cuda
     "check_model": "small",
-    "generate_model": "small",
+    "generate_model": "auto",          # auto: large-v3-turbo with a GPU, small on a CPU
     "cpu_threads": 0,                  # 0 = let faster-whisper decide
     "quiet_hours": "",                 # e.g. "1-7": full generation only runs in these hours (empty = any time)
     "check_hours": "",                 # e.g. "1-7": automatic checks only run in these hours (empty = any time)
@@ -65,6 +65,7 @@ DEFAULTS = {
     "last_backup": 0,
     "monitor_optin_done": False,
     "picture_check_done": False,
+    "gen_auto_done": False,
 }
 
 SECRET_KEYS = {"sonarr_api_key", "radarr_api_key", "bazarr_api_key", "plex_token", "jellyfin_api_key", "secret_key", "api_key"}
@@ -143,6 +144,10 @@ def ensure_bootstrap():
         db.x("UPDATE files SET status='unchecked', detail=NULL, sig=NULL WHERE status IN ('error','unchecked','review')")
         db.x("UPDATE items SET summary='{}', state='none'")
         set("monitor_optin_done", True)
+    if not get("gen_auto_done"):
+        if get("generate_model") == "small":
+            set("generate_model", "auto")
+        set("gen_auto_done", True)
     if not get("picture_check_done"):
         # v0.4: picture subtitles get a timing check and can be trusted: look at them again
         db.x("UPDATE files SET status='unchecked', sig=NULL WHERE status='image_only'")

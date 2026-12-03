@@ -90,6 +90,13 @@
   if (selall) selall.addEventListener("change", () => { $$(".sel").forEach((c) => (c.checked = selall.checked)); selUpdate(); });
   $$(".sel").forEach((c) => c.addEventListener("change", selUpdate));
 
+  // ---------------------------------------------------------- per-show word list
+  const sw = $("#save-words");
+  if (sw) sw.addEventListener("click", async () => {
+    try { const j = await api(sw.dataset.url, { words: $("#words").value }); toast("Saved " + j.count + " word" + (j.count === 1 ? "" : "s")); }
+    catch (err) { toast(err.message, true); }
+  });
+
   // ---------------------------------------------------------- settings
   const form = $("#settings");
   function collect() {

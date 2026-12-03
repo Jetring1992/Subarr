@@ -12,7 +12,7 @@ import threading
 import time
 from datetime import datetime
 
-from . import arr, asr, bazarr, db, generate, languages, media, notify, pathfind, plex, settings, subs, sync, writer
+from . import arr, asr, bazarr, db, generate, languages, media, notify, pathfind, plex, settings, subs, sync, vocab, writer
 
 log = logging.getLogger("subarr.engine")
 DAY = 86400
@@ -222,12 +222,14 @@ class Engine:
             episode = min((e.get("episodeNumber", 0) for e in fe), default=0)
             row = db.q1("SELECT * FROM files WHERE app=? AND file_id=?", (app, fid))
             ep_ids = json.dumps(sorted(e["id"] for e in fe if e.get("id")))
-            db.x("INSERT INTO files (app, file_id, item_id, label, season, episode, path, size, audio, arr_subs, updated_at, ep_ids) "
-                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(app, file_id) DO UPDATE SET label=excluded.label, "
-                 "season=excluded.season, episode=excluded.episode, path=excluded.path, size=excluded.size, "
-                 "audio=excluded.audio, arr_subs=excluded.arr_subs, ep_ids=excluded.ep_ids",
+            ep_title = " / ".join(e.get("title") or "" for e in fe if e.get("title"))[:300]
+            db.x("INSERT INTO files (app, file_id, item_id, label, season, episode, path, size, audio, arr_subs, updated_at, "
+                 "ep_ids, ep_title) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(app, file_id) DO UPDATE SET "
+                 "label=excluded.label, season=excluded.season, episode=excluded.episode, path=excluded.path, "
+                 "size=excluded.size, audio=excluded.audio, arr_subs=excluded.arr_subs, ep_ids=excluded.ep_ids, "
+                 "ep_title=excluded.ep_title",
                  (app, fid, item_id, label, season, episode, f.get("path"), f.get("size"),
-                  mi.get("audioLanguages") or "", mi.get("subtitles") or "", now(), ep_ids))
+                  mi.get("audioLanguages") or "", mi.get("subtitles") or "", now(), ep_ids, ep_title))
             if item["enabled"] and (not row or row["status"] not in ("ignored", "gen_queued", "bazarr_queued", "bazarr_wait")):
                 sig = local_sig(settings.map_path(f.get("path")))
                 if sig is None:
@@ -693,13 +695,22 @@ class Engine:
         if not writer.writable(path):
             self._set(app, file_id, status="error", detail="Subarr can't write next to the video (media read-only?).")
             return self.refresh_item(app, f["item_id"])
+        old = None
+        if src and src["kind"] in ("sidecar", "embedded"):
+            try:
+                old = self.load_sub(local, src)
+            except Exception:  # noqa: BLE001 - no old text to borrow from: fine
+                old = None
+        names = vocab.from_subtitle(old) if old else []
+        hints = vocab.hotwords(vocab.parse_list(item.get("words")), names,
+                               [item.get("title") or ""] + [x for x in (f.get("ep_title") or "").split(" / ") if x])
         t = now()
         samples = media.audio(local, audio["n"])
         if samples.size < asr.SR * 10:
             self._set(app, file_id, status="error", detail="Couldn't read the audio.")
             return self.refresh_item(app, f["item_id"])
         try:
-            sub, info = generate.generate(samples, audio["lang"], target)
+            sub, info = generate.generate(samples, audio["lang"], target, hotwords=hints, old=old)
         except generate.GenerateError as e:
             self._set(app, file_id, status="review", detail=str(e))
             db.log("review", f"Couldn't generate {name}", str(e), app, f["item_id"], file_id)
@@ -709,17 +720,28 @@ class Engine:
         replace = []
         if src and src["kind"] == "sidecar":
             replace.append(src["path"])
-        cid = writer.save(app, f["item_id"], file_id, "generate", path, sub.dumps(), replace,
-                          {"lines": info["lines"], "task": info["task"], "model": info["model"]})
+        realigned = info.get("realigned")
+        if realigned and sub.fmt != "srt":
+            path = writer.target_path(local, target, sub.fmt)  # keep ASS styling / VTT
+        cid = writer.save(app, f["item_id"], file_id, "realign" if realigned else "generate", path, sub.dumps(),
+                          replace, {"lines": info["lines"], "task": info["task"], "model": info["model"]})
         took = now() - t
-        how = "translated to English" if info["task"] == "translate" else "transcribed"
-        msg = (f"Generated {info['lines']} lines ({how} with the {info['model']} model, {took / 60:.0f} min)."
-               + (" The old subtitle was moved to the backup folder." if replace else ""))
+        if realigned:
+            msg = (f"Re-timed line by line: kept the old subtitle's own lines ({info['matched']:.0%} of the dialogue "
+                   f"matched what's said) and placed each one where it's spoken ({info['model']} model, "
+                   f"{took / 60:.0f} min).")
+        else:
+            how = "translated to English" if info["task"] == "translate" else "transcribed"
+            msg = (f"Generated {info['lines']} lines ({how} with the {info['model']} model, {took / 60:.0f} min)."
+                   + (f" Name hints: {hints[:120]}{'…' if len(hints) > 120 else ''}." if hints else "")
+                   + (" The old subtitle was moved to the backup folder." if replace else ""))
         msg += self.strip_if_bad(app, f, local, src)
-        self._set(app, file_id, status="generated", detail=msg, sig=local_sig(local),
-                  source=json.dumps({"kind": "generated", "written": path, "change": cid, "lang": target}))
-        db.log("generated", f"Generated subtitles for {name}", msg, app, f["item_id"], file_id)
-        notify.send("generated", f"Generated subtitles for {name}", msg)
+        self._set(app, file_id, status="fixed" if realigned else "generated", detail=msg, sig=local_sig(local),
+                  source=json.dumps({"kind": "realigned" if realigned else "generated", "written": path,
+                                     "change": cid, "lang": target}))
+        what = "Re-timed line by line" if realigned else "Generated subtitles for"
+        db.log("fixed" if realigned else "generated", f"{what} {name}", msg, app, f["item_id"], file_id)
+        notify.send("fixed" if realigned else "generated", f"{what} {name}", msg)
         plex.refresh(f["path"])
         self.refresh_item(app, f["item_id"])
 
