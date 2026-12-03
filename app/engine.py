@@ -80,7 +80,7 @@ class Engine:
         threading.Thread(target=self._scheduler, daemon=True, name="subarr-scheduler").start()
 
     URGENT = ("restore", "fix_now", "check_now", "generate_now", "sync_item", "bazarr_now")
-    SYNC = ("full_scan",)               # talking to Sonarr/Radarr is cheap: not limited by the schedule
+    SYNC = ("full_scan", "survey_item")  # talking to Sonarr/Radarr is cheap: not limited by the schedule
     HEAVY = ("generate",)
 
     def enqueue(self, *job):
@@ -260,9 +260,6 @@ class Engine:
                  "green" if st and st <= set(OK_STATES + ("ignored",)) else "none")
         if st == {"unchecked"} or not st:
             state = "none"
-        it = db.q1("SELECT enabled FROM items WHERE app=? AND item_id=?", (app, item_id)) or {}
-        if not it.get("enabled") and not (st & {"fixed", "generated", "gen_queued"}):
-            state = "none"
         db.x("UPDATE items SET summary=?, state=? WHERE app=? AND item_id=?",
              (json.dumps(counts), state, app, item_id))
 
@@ -318,6 +315,8 @@ class Engine:
         item = db.q1("SELECT * FROM items WHERE app=? AND item_id=?", (app, f["item_id"])) or {}
         if not item.get("enabled") and not (manual or forced):
             return  # unmonitored since it was queued
+        # unmonitored: check and report only (Check All / Check button); Fix and Generate still act
+        report = not item.get("enabled") and not manual
         name = f"{item.get('title', '?')} {f['label'] if app == 'sonarr' else ''}".strip()
         local = settings.map_path(f["path"])
         sig = local_sig(local)
@@ -333,11 +332,11 @@ class Engine:
         if not src:
             self._set(app, file_id, status="missing", detail=f"No {lname} subtitle.", source=None, verdict=None,
                       sig=sig, last_check=now())
-            if settings.get("auto_generate_missing") or manual:
+            if (settings.get("auto_generate_missing") and not report) or manual:
                 self.replace(app, file_id, name, f"no {lname} subtitle", manual, missing=True)
             return self.refresh_item(app, f["item_id"])
         if src["kind"] == "image":
-            self.check_picture(app, f, name, local, sig, src, ch, manual)
+            self.check_picture(app, f, name, local, sig, src, ch, manual, report)
             return self.refresh_item(app, f["item_id"])
         try:
             sub = self.load_sub(local, src)
@@ -347,9 +346,9 @@ class Engine:
         duration = ch["info"]["duration"]
         v, track = self.run_check(local, sub, src, ch, duration)
         src["audio_n"], src["audio_lang"] = track["n"], track["lang"]
-        self.apply_verdict(app, f, item, name, local, sig, src, sub, v, duration, manual)
+        self.apply_verdict(app, f, item, name, local, sig, src, sub, v, duration, manual, report=report)
 
-    def check_picture(self, app, f, name, local, sig, src, ch, manual):
+    def check_picture(self, app, f, name, local, sig, src, ch, manual, report=False):
         """Picture subtitles (Blu-ray PGS, DVD VobSub): no words to read, but each picture's on-screen time is
         known, so the timing check (speech vs. subtitle on screen) still works. Usually disc subs are right."""
         file_id = f["file_id"]
@@ -376,7 +375,7 @@ class Engine:
         elif v["kind"] in sync.FIXABLE:
             msg = (f"Picture subtitles ({kind}) are out of sync: {v['detail']} They're images, so Subarr can't "
                    "re-time them; Generate makes a text subtitle instead.")
-            auto = self.will_replace() and not settings.get("dry_run")
+            auto = self.will_replace() and not settings.get("dry_run") and not report
             self._set(app, file_id, status="bad", detail=msg + (" A replacement is queued." if auto else ""), **store)
             if auto:
                 self.replace(app, file_id, name, "the picture subtitles are out of sync", manual)
@@ -412,32 +411,36 @@ class Engine:
                 return v2, a2
         return results[0]
 
-    def apply_verdict(self, app, f, item, name, local, sig, src, sub, v, duration, manual, force_fix=False):
+    def apply_verdict(self, app, f, item, name, local, sig, src, sub, v, duration, manual, force_fix=False,
+                      report=False):
         file_id = f["file_id"]
         kind = v["kind"]
-        dry = settings.get("dry_run")
+        dry = settings.get("dry_run") or report
         store = {"verdict": json.dumps(v), "source": json.dumps(src), "sig": sig, "last_check": now()}
         where = "subtitle next to the video" if src["kind"] == "sidecar" else "embedded subtitle"
         if kind == "in_sync":
             self._set(app, file_id, status="in_sync", detail=f"{v['detail']} ({where})", **store)
         elif kind in sync.FIXABLE:
             if dry or not (settings.get("auto_fix") or manual or force_fix):
-                why = "Dry run: would re-time it." if dry else "Re-time it with the Fix button."
+                why = ("Not monitored, so nothing was changed: press Fix to re-time it." if report else
+                       "Dry run: would re-time it." if dry else "Re-time it with the Fix button.")
                 self._set(app, file_id, status="out_of_sync", detail=f"{v['detail']} {why}", **store)
             else:
                 self._set(app, file_id, **store)
                 self.fix(app, f, item, name, local, src, sub, v, duration, manual)
         elif kind in ("mismatch", "unclear"):
             auto = self.will_replace()
-            msg = v["detail"] + (" Dry run: would replace it." if dry else
+            msg = v["detail"] + (" Not monitored, so nothing was changed: press Generate to replace it." if report else
+                                 " Dry run: would replace it." if dry else
                                  " A replacement is queued." if auto or manual else " Use Generate to make a new one.")
             self._set(app, file_id, status="bad", detail=msg, **store)
             if (auto or manual) and not dry:
                 self.replace(app, file_id, name, "the subtitle can't be fixed", manual)
         else:
             self._set(app, file_id, status="review", detail=v["detail"], **store)
-            db.log("review", f"Needs review: {name}", v["detail"], app, f["item_id"], file_id)
-            notify.send("review", f"Needs review: {name}", v["detail"])
+            if not report:  # a library-wide Check All shouldn't flood Activity and notifications
+                db.log("review", f"Needs review: {name}", v["detail"], app, f["item_id"], file_id)
+                notify.send("review", f"Needs review: {name}", v["detail"])
         self.refresh_item(app, f["item_id"])
 
     # ------------------------------------------------------------- fixing
@@ -787,6 +790,20 @@ class Engine:
         self.refresh_item(app, f["item_id"])
 
     # ------------------------------------------------------------- buttons
+    def job_survey_item(self, app, item_id):
+        """Check All: list the item's files and check each once. Unmonitored: report only."""
+        if not db.q1("SELECT 1 FROM items WHERE app=? AND item_id=?", (app, item_id)):
+            self.sync_library(app)
+        self.sync_files(app, item_id)
+        it = db.q1("SELECT enabled FROM items WHERE app=? AND item_id=?", (app, item_id)) or {}
+        for r in db.q("SELECT file_id, status FROM files WHERE app=? AND item_id=?", (app, item_id)):
+            if r["status"] in ("ignored", "gen_queued", "bazarr_queued", "bazarr_wait"):
+                continue
+            self.enqueue("check" if it.get("enabled") else "check_once", app, r["file_id"])
+
+    def job_check_once(self, app, file_id):
+        self.job_check(app, file_id, forced=True)
+
     def job_check_now(self, app, file_id):
         self.job_check(app, file_id, manual=False, forced=True)
 

@@ -413,6 +413,21 @@ with TestClient(app, base_url="http://localhost") as c:
     engine.sync_files("sonarr", 1)
     check(engine.queue_size() == 0, "unmonitored show isn't re-checked when files change")
 
+    # ---- Check All on an unmonitored show: checks and reports, changes nothing (dry run is off here)
+    with open(stem[1] + ".en.srt", "w") as fh:
+        fh.write(ORIG2)  # E01 now has a 2.2 s late subtitle
+    r = c.post("/api/library/check", headers=H, json={"app": "sonarr"})
+    check(r.json().get("queued") == 1, "Check All queues every show")
+    drain()
+    f1 = fstat(1)
+    check(f1["status"] == "out_of_sync" and "Not monitored" in (f1["detail"] or ""),
+          f"unmonitored E01 reported out of sync -> {f1['detail']}")
+    check(open(stem[1] + ".en.srt").read() == ORIG2, "...and nothing was changed on disk")
+    check(fstat(2)["status"] == "ignored", "episodes you set to Ignore are left out of Check All")
+    page = c.get("/series").text
+    check('class="report"' in page and "Out of sync" in page and "Check<br>All" in page,
+          "library shows the report tiles and a Check All button")
+
 shutil.rmtree(MEDIA, ignore_errors=True)
 shutil.rmtree(CFG, ignore_errors=True)
 print("ALL PASSED" if ok else "SOME TESTS FAILED")

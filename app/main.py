@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from . import arr, asr, auth, bazarr, db, languages, notify, settings, vocab
 from .engine import engine
 
-__version__ = "0.7.3"
+__version__ = "0.8.0"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -183,9 +183,7 @@ async def crash_page(request: Request, exc: Exception):
 
 def counts():
     c = {r["status"]: r["n"] for r in db.q(
-        "SELECT f.status, COUNT(*) n FROM files f JOIN items i ON i.app=f.app AND i.item_id=f.item_id "
-        "WHERE i.enabled=1 OR f.status IN ('fixed','generated','gen_queued','replaced','bazarr_queued','bazarr_wait') "
-        "GROUP BY f.status")}
+        "SELECT status, COUNT(*) n FROM files GROUP BY status")}
     for tab, (_, sts) in TABS.items():
         c["tab_" + tab] = sum(c.get(s, 0) for s in sts)
     c["series"] = (db.q1("SELECT COUNT(*) n FROM items WHERE app='sonarr'") or {}).get("n", 0)
@@ -340,6 +338,16 @@ BAR_GROUP = {"in_sync": "g", "fixed": "g", "generated": "g", "trusted": "g", "re
              "review": "y", "image_only": "y", "error": "y", "unchecked": "y"}
 STATE_NAMES = {"green": "All good", "red": "Out of sync / missing", "yellow": "Needs a look", "none": "Not checked"}
 FLAG_NAMES = {"resync": "Needs re-sync", "gen": "Needs a new subtitle"}
+REPORT = [  # (label, statuses, colour, where clicking goes)
+    ("Good", ("in_sync", "fixed", "generated", "trusted", "replaced"), "ok", "/queue?tab=fixed"),
+    ("Out of sync", ("out_of_sync",), "miss", "/queue?tab=out_of_sync"),
+    ("Can't be fixed", ("bad",), "miss", "/queue?tab=out_of_sync"),
+    ("Missing", ("missing",), "miss", "/queue?tab=missing"),
+    ("Can't read", ("image_only", "error"), "rev", "/queue?tab=review"),
+    ("Needs review", ("review",), "rev", "/queue?tab=review"),
+    ("Replacing", ("gen_queued", "bazarr_queued", "bazarr_wait"), "rep", "/queue?tab=generating"),
+    ("Not checked", ("unchecked",), "off", ""),
+]
 
 
 def library(request, app_name, page_title):
@@ -356,8 +364,8 @@ def library(request, app_name, page_title):
         items = [i for i in items if q in (i["title"] or "").lower()]
     for i in items:
         sm = db.jload(i["summary"], {}) or {}
-        i["n_fix"] = sum(sm.get(k, 0) for k in RESYNC) if i["enabled"] else 0
-        i["n_gen"] = sum(sm.get(k, 0) for k in NEEDS_NEW) if i["enabled"] else 0
+        i["n_fix"] = sum(sm.get(k, 0) for k in RESYNC)
+        i["n_gen"] = sum(sm.get(k, 0) for k in NEEDS_NEW)
     flags = {"resync": sum(1 for i in items if i["n_fix"]), "gen": sum(1 for i in items if i["n_gen"])}
     if state in states:
         items = [i for i in items if i["state"] == state]
@@ -386,13 +394,17 @@ def library(request, app_name, page_title):
         i["good"], i["total"] = parts.get("g", 0), tot
         i["tip"] = f"{parts.get('g', 0)} of {tot} files have good {languages.name(languages.primary())} subtitles" \
             if tot else "No files checked yet"
-    stats = {k: sum(c for i in db.q("SELECT summary FROM items WHERE app=? AND enabled=1", (app_name,))
+    stats = {k: sum(c for i in db.q("SELECT summary FROM items WHERE app=?", (app_name,))
                     for kk, c in (db.jload(i["summary"], {}) or {}).items() if kk in sts)
              for k, sts in (("bad", ("out_of_sync", "bad")), ("missing", ("missing",)),
                             ("generating", ("gen_queued", "bazarr_queued", "bazarr_wait")), ("review", ("review", "image_only", "error")))}
+    fc = {r["status"]: r["n"] for r in db.q("SELECT status, COUNT(*) n FROM files WHERE app=? GROUP BY status",
+                                              (app_name,))}
+    report = [(label, sum(fc.get(s, 0) for s in sts), cls, link) for label, sts, cls, link in REPORT]
     resp = render(request, "library.html", app_name=app_name, page_title=page_title, items=items[:3000],
                   total=total, q=q, state=state, show=show, view=view, states=states, stats=stats,
-                  state_names=STATE_NAMES, flags=flags, flag_names=FLAG_NAMES)
+                  state_names=STATE_NAMES, flags=flags, flag_names=FLAG_NAMES, report=report,
+                  report_files=sum(fc.values()))
     if qp.get("view"):
         resp.set_cookie("subarr_view", view, samesite="lax", max_age=365 * 86400)
     return resp
@@ -453,9 +465,7 @@ def queue_page(request: Request):
         tab = "out_of_sync"
     sts = TABS[tab][1]
     rows = db.q(f"SELECT f.*, i.title FROM files f JOIN items i ON i.app=f.app AND i.item_id=f.item_id "
-                f"WHERE f.status IN ({','.join('?' * len(sts))}) AND (i.enabled=1 OR f.status IN "
-                f"('fixed','generated','gen_queued','replaced','bazarr_queued','bazarr_wait')) "
-                f"ORDER BY f.updated_at DESC LIMIT 1000", sts)
+                f"WHERE f.status IN ({','.join('?' * len(sts))}) ORDER BY f.updated_at DESC LIMIT 1000", sts)
     for r in rows:
         r["v"] = db.jload(r["verdict"], {}) or {}
     return render(request, "queue.html", tab=tab, rows=rows)
@@ -531,22 +541,29 @@ async def api_items(request: Request, action: str):
             for i in ids:
                 engine.refresh_item(app_name, i)
         return {"ok": True}
-    if action == "check":  # re-check every file of these items
-        n = 0
+    if action == "check":  # check every file of these items once (unmonitored: report only)
         for i in ids:
-            for f in db.q("SELECT file_id FROM files WHERE app=? AND item_id=?", (app_name, i)):
-                db.x("UPDATE files SET status='unchecked' WHERE app=? AND file_id=? AND status='ignored'",
-                     (app_name, f["file_id"]))
-                engine.enqueue("check", app_name, f["file_id"])
-                n += 1
-            if not n:
-                engine.enqueue("sync_item", app_name, i)
-        return {"ok": True, "queued": n}
+            db.x("UPDATE files SET status='unchecked' WHERE app=? AND item_id=? AND status='ignored'", (app_name, i))
+            engine.enqueue("survey_item", app_name, i)
+        return {"ok": True, "queued": len(ids)}
     if action == "sync":
         for i in ids:
             engine.enqueue("sync_item", app_name, i)
         return {"ok": True}
     return JSONResponse({"error": "unknown action"}, 400)
+
+
+@app.post("/api/library/check")
+async def api_library_check(request: Request):
+    """Check All: every title in Series or Movies (or the ones given), once. Unmonitored ones: report only."""
+    data = await body(request)
+    app_name = app_of(data)
+    if not app_name:
+        return JSONResponse({"error": "bad app"}, 400)
+    ids = ids_of(data) or [r["item_id"] for r in db.q("SELECT item_id FROM items WHERE app=?", (app_name,))]
+    for i in ids:
+        engine.enqueue("survey_item", app_name, i)
+    return {"ok": True, "queued": len(ids)}
 
 
 @app.post("/api/items/{app_name}/{item_id}/words")
