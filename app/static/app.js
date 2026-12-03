@@ -48,7 +48,15 @@
     if (sm) {
       const on = document.body.classList.toggle("selecting");
       sm.classList.toggle("on", on);
-      if (!on) { $$(".pcheck").forEach((c) => (c.checked = false)); selUpdate(); }
+      if (!on) { $$(".sel").forEach((c) => (c.checked = false)); if (selall) selall.checked = false; }
+      selUpdate();
+      return;
+    }
+    if (e.target.closest("[data-select-all],[data-select-none]")) {
+      const all = !!e.target.closest("[data-select-all]");
+      $$(".sel").forEach((c) => (c.checked = all));
+      if (selall) selall.checked = all;
+      selUpdate();
       return;
     }
     if (document.body.classList.contains("selecting")) {
@@ -84,7 +92,10 @@
   const selall = $("#selall");
   function selUpdate() {
     const n = $$(".sel:checked").length;
-    if (selbar) { selbar.classList.toggle("show", n > 0); $("#selcount").textContent = n; }
+    if (selbar) {
+      selbar.classList.toggle("show", n > 0 || document.body.classList.contains("selecting"));
+      $("#selcount").textContent = n;
+    }
     $$(".sel").forEach((c) => { const tr = c.closest("tr"); if (tr) tr.classList.toggle("sel", c.checked); });
   }
   if (selall) selall.addEventListener("change", () => { $$(".sel").forEach((c) => (c.checked = selall.checked)); selUpdate(); });

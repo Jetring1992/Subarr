@@ -248,3 +248,4 @@ body.selecting .poster:has(.pcheck:checked) .img{outline:3px solid var(--accent)
 .tbmenu.regen .menu button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--text);padding:9px 14px;cursor:pointer;font:inherit;border-radius:6px;white-space:normal}
 .tbmenu.regen .menu button:hover{background:#22262d}
 .tbmenu.regen .menu small{color:var(--muted)}
+.selbar .btn.pri{background:var(--accent);border-color:var(--accent);color:#06110e;font-weight:600}

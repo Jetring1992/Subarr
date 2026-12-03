@@ -59,6 +59,8 @@
 </div>
 <div class="selbar" id="selbar" data-app="{{ app_name }}">
   <b><span id="selcount">0</span> selected</b>
+  <button class="btn sm" type="button" data-select-all>Select all {{ items|length }}</button>
+  <button class="btn sm" type="button" data-select-none>Clear</button>
   <button class="btn sm pri" data-bulk="/api/items/enable">Monitor</button>
   <button class="btn sm" data-bulk="/api/items/disable">Unmonitor</button>
   <button class="btn sm" data-bulk="/api/items/check">Check all files again</button>
