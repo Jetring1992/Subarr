@@ -1,6 +1,6 @@
 # NVIDIA GPU image. Needs the NVIDIA Container Toolkit on the host (Unraid: the "Nvidia Driver" plugin)
 # and the container started with --runtime=nvidia (or --gpus all).
-FROM nvidia/cuda:12.6.3-cudnn-runtime-ubuntu24.04
+FROM nvidia/cuda:13.5.0-cudnn-runtime-ubuntu24.04
 
 ARG WHISPER_MODEL=large-v3-turbo
 
