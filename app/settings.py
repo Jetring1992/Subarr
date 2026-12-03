@@ -33,6 +33,10 @@ DEFAULTS = {
     "bazarr_url": "",
     "bazarr_api_key": "",
     "bazarr_replace": True,            # when a subtitle can't be fixed (or is missing and generation is on)
+    # anime: subtitles translated from the Japanese don't match an English dub word for word
+    "anime_detect": True,              # Sonarr series type Anime, an "anime" tag, or genre Anime
+    "anime_auto_generate": False,      # let Whisper generate for anime on its own (otherwise only Bazarr is asked)
+    "anime_dub_tolerance": 0.75,       # seconds of slack when only a dub can be checked against
     "bazarr_candidates": 3,            # downloads to try per file before generating
     "bazarr_daily_limit": 20,          # downloads per day, all files together (provider quotas)
     # dubbarr (the sister app): shares what each audio track really is, takes turns rewriting videos

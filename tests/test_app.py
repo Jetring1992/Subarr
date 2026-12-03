@@ -3,6 +3,7 @@
 Run:  python -m tests.test_app
 Whisper is simulated from the known script (no model download); ffmpeg, voice detection and file handling are real.
 """
+import json
 import os
 import shutil
 import sys
@@ -584,6 +585,43 @@ with TestClient(app, base_url="http://localhost") as c:
     f1 = fstat(1)
     check(f1["status"] == "replaced" and "in sync" in (f1["detail"] or "").lower(),
           f"Try Bazarr: Bazarr's subtitle checked in sync and kept -> {f1['status']}")
+
+    # ---- anime: subtitles translated from another script, timed right, plus signs nobody says
+    from app.engine import engine as E
+    check(E.anime_reason({"meta": json.dumps({"series_type": "anime"})}) == "Sonarr's series type is Anime",
+          "Sonarr series type Anime is detected")
+    check(bool(E.anime_reason({"meta": json.dumps({"tags": ["Anime"]})})), "an 'anime' tag is detected")
+    check(not E.anime_reason({"anime": 0, "meta": json.dumps({"series_type": "anime"})}), "Never overrides detection")
+    words = [t for _, _, t in other]
+    trans = [(s_, e_ + .3, words[i % len(words)]) for i, (s_, e_, _) in enumerate(script)]
+    trans += [(410.0, 413.0, "SHIBUYA STATION"), (430.0, 433.0, "{\\an8}Closed for repairs"),
+              (440.0, 444.0, "TL Note: senpai means upperclassman")]
+    with open(stem[1] + ".en.srt", "w") as fh:
+        fh.write(fixtures.srt(sorted(trans)))
+    c.post("/api/files/check", headers=H, json={"app": "sonarr", "ids": [101]})
+    drain()
+    f1 = fstat(1)
+    check(f1["status"] == "bad", f"not anime: a translation's words don't match the dub -> {f1['status']}")
+    r = c.post("/api/items/sonarr/1/anime", headers=H, json={"mode": "on"})
+    check(r.status_code == 200, "anime can be switched on for a show")
+    c.post("/api/files/check", headers=H, json={"app": "sonarr", "ids": [101]})
+    drain()
+    f1 = fstat(1)
+    check(f1["status"] == "in_sync" and "Anime" in (f1["detail"] or ""),
+          f"anime: timing checked against the dub with slack -> {f1['status']}: {(f1['detail'] or '')[-120:]}")
+    page = c.get("/item/sonarr/1").text
+    check('>Anime</span>' in page and "Always anime" in page, "show page has the Anime chip and switch")
+    # an anime translation 2.5 s late: re-timed and confirmed the same way (timing, signs left out)
+    with open(stem[1] + ".en.srt", "w") as fh:
+        fh.write(fixtures.srt([(s_ + 2.5, e_ + 2.5, t_) for s_, e_, t_ in sorted(trans)]))
+    c.post("/api/files/check", headers=H, json={"app": "sonarr", "ids": [101]})
+    drain()
+    check(fstat(1)["status"] == "out_of_sync", f"anime: 2.5s late found -> {fstat(1)['status']}")
+    c.post("/api/files/fix", headers=H, json={"app": "sonarr", "ids": [101]})
+    drain()
+    f1 = fstat(1)
+    check(f1["status"] == "fixed", f"anime: re-timed and confirmed by timing -> {f1['status']}: {(f1['detail'] or '')[:160]}")
+    c.post("/api/items/sonarr/1/anime", headers=H, json={"mode": "auto"})
 
 shutil.rmtree(MEDIA, ignore_errors=True)
 shutil.rmtree(CFG, ignore_errors=True)

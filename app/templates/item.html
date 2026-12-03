@@ -39,7 +39,7 @@
           {% else %}<button class="btn pri" data-post="/api/items/enable" data-body='{"app":"{{ app_name }}","ids":[{{ item.item_id }}]}'><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg> Monitor this</button>{% endif %}
         </div>
       </div>
-      <div class="chips">{% if item.year %}<span class="chip">{{ item.year }}</span>{% endif %}{% if item.m.network %}<span class="chip">{{ item.m.network }}</span>{% endif %}{% if item.m.original_language %}<span class="chip">Original: {{ item.m.original_language }}</span>{% endif %}<span class="chip b">Checking {{ target }} subtitles</span>{% if dubbarr_link %}<a class="chip" href="{{ dubbarr_link }}" target="_blank" rel="noopener">Open in Dubbarr ↗</a>{% endif %}</div>
+      <div class="chips">{% if item.year %}<span class="chip">{{ item.year }}</span>{% endif %}{% if item.m.network %}<span class="chip">{{ item.m.network }}</span>{% endif %}{% if item.m.original_language %}<span class="chip">Original: {{ item.m.original_language }}</span>{% endif %}<span class="chip b">Checking {{ target }} subtitles</span>{% if item.anime_why %}<span class="chip" title="Checked by timing against the original audio ({{ item.anime_why }})">Anime</span>{% endif %}{% if dubbarr_link %}<a class="chip" href="{{ dubbarr_link }}" target="_blank" rel="noopener">Open in Dubbarr ↗</a>{% endif %}</div>
       <div>{{ summary(s) }}</div>
       {% if item.m.overview %}<p class="hero-overview">{{ item.m.overview }}</p>{% endif %}
     </div>
@@ -97,6 +97,17 @@
   <p class="sub">When Subarr generates subtitles for this {{ 'show' if app_name == 'sonarr' else 'movie' }}, Whisper is told these spellings first. It already picks up names from the old subtitle and the {{ 'show and episode titles' if app_name == 'sonarr' else 'title' }}; add anything it still gets wrong. Commas or one per line.</p>
   <textarea class="input" id="words" rows="3" placeholder="e.g. Hiro Nakamura, Claire Bennet, Odessa">{{ item.words or '' }}</textarea>
   <div style="margin-top:8px"><button type="button" class="btn sm" id="save-words" data-url="/api/items/{{ app_name }}/{{ item.item_id }}/words">Save words</button></div>
+</div>
+<div class="card pad"><h2>Anime</h2>
+  <p class="sub">Anime subtitles are usually translated from the Japanese, so an English dub's words won't match them even when the timing is right. For anime, Subarr checks the timing against the original audio instead of comparing words, leaves signs, songs and notes out, and only asks Bazarr on its own (Generate is up to you).
+  {% if item.anime_auto %}Detected automatically: {{ item.anime_auto }}.{% else %}Not detected as anime.{% endif %}</p>
+  {%- set am = 'auto' if item.anime is none else ('on' if item.anime == 1 else 'off') %}
+  <div class="seg">
+    <button type="button" class="{{ 'on' if am == 'auto' }}" data-post="/api/items/{{ app_name }}/{{ item.item_id }}/anime" data-body='{"mode":"auto"}'>Auto{% if item.anime_auto %} (anime){% endif %}</button>
+    <button type="button" class="{{ 'on' if am == 'on' }}" data-post="/api/items/{{ app_name }}/{{ item.item_id }}/anime" data-body='{"mode":"on"}'>Always anime</button>
+    <button type="button" class="{{ 'on' if am == 'off' }}" data-post="/api/items/{{ app_name }}/{{ item.item_id }}/anime" data-body='{"mode":"off"}'>Never</button>
+  </div>
+  <p class="sub" style="margin-top:8px">A change applies to the next check. Use Check all to re-check the files now.</p>
 </div>
 {% if log %}
 <div class="card pad"><h2>History</h2>

@@ -182,10 +182,12 @@ def window_offset_timing(regions, cues, t0, length, search):
 class Checker:
     """One sync check of one subtitle against one audio track."""
 
-    def __init__(self, clip_fn, sub, sub_lang, audio_lang, duration, cfg, transcribe=None, vad=None, timing_only=False):
+    def __init__(self, clip_fn, sub, sub_lang, audio_lang, duration, cfg, transcribe=None, vad=None, timing_only=False,
+                 tolerance=None, strict=False):
         self.clip_fn = clip_fn                    # (start, length) -> float32 samples
         self.sub = sub
-        self.cues = sub.speech_cues()
+        self.cues = sub.speech_cues(strict=strict)
+        self.tolerance = tolerance                # None: the configured one (at least 0.5s in timing mode)
         self.sub_lang = sub_lang
         self.audio_lang = audio_lang or ""
         self.duration = duration
@@ -195,6 +197,12 @@ class Checker:
         self.windows = []
         self.text_ok = False if timing_only else (True if not self.audio_lang else self.audio_lang == sub_lang)
         self.lang_votes = []
+
+    @property
+    def tol(self):
+        if self.tolerance:
+            return float(self.tolerance)
+        return self.cfg.tolerance if self.text_ok else max(0.5, self.cfg.tolerance)
 
     def measure(self, t0):
         """Measure the gap at one spot. Returns a window dict; 'status' is ok / nospeech / nomatch / unclear."""
@@ -279,7 +287,7 @@ class Checker:
         self.sample(self.cfg.clips)
         good = [w for w in self.windows if w["status"] == "ok"]
         nomatch = [w for w in self.windows if w["status"] == "nomatch"]
-        tol = self.cfg.tolerance if self.text_ok else max(0.5, self.cfg.tolerance)
+        tol = self.tol
         if len(nomatch) >= self.cfg.min_clips and len(good) <= 1:
             return verdict("mismatch", f"At {len(nomatch)} spots people are talking but none of it matches the "
                            "subtitle. It's probably for another episode, another cut, or another language.", self)
@@ -460,7 +468,7 @@ def verify(clip_fn, sub, sub_lang, audio_lang, duration, cfg, **kw):
     c.sample(max(3, cfg.min_clips), phase=0.25)
     c.sample(2, phase=0.8)
     good = [w for w in c.windows if w["status"] == "ok"]
-    tol = cfg.tolerance if c.text_ok else max(0.5, cfg.tolerance)
+    tol = c.tol
     if len(good) < 2:
         return verdict("review", "Couldn't confirm the fix (not enough dialogue at the check spots).", c)
     if all(abs(w["offset"]) <= tol for w in good):

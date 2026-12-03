@@ -12,6 +12,9 @@ SPEAKER = re.compile(r"^\s*(?:-\s*)?[A-Z][A-Z0-9 .'’-]{1,24}:\s*")
 NONWORD = re.compile(r"[^\w\s']+", re.UNICODE)
 SIGN_STYLE = re.compile(r"(?i)sign|song|karaoke|kara|lyric|\bop\b|\bed\b|opening|ending|title|insert|note|screen|caption")
 TYPESET = re.compile(r"\\(?:pos|move|org|clip|iclip|p[1-9])\b|\\fad|\\t\(")
+KARAOKE = re.compile(r"\\[kK][fo]?\d")                       # karaoke timing: song lyrics
+TOP = re.compile(r"\\an[4-9]\b|\\a(?:5|6|7|9|10|11)\b")      # placed at the top/middle: usually a sign
+TLNOTE = re.compile(r"(?i)^\s*(?:\(|\[)?\s*(?:t/?n|tl\s*note|translator'?s?\s*note)\b")
 
 
 @dataclass
@@ -37,14 +40,25 @@ class Subtitle:
     ass_cue_lines: set = field(default_factory=set)  # line numbers that were parsed into cues
 
     # -------------------------------------------------------------- analysis
-    def speech_cues(self):
-        """Cues that should line up with someone talking: no songs, signs, sound descriptions or typesetting."""
+    def speech_cues(self, strict=False):
+        """Cues that should line up with someone talking: no songs, signs, sound descriptions or typesetting.
+
+        strict (anime): also leave out lines placed at the top or middle of the screen and short all-caps lines,
+        which in anime subtitles are nearly always translated signs, not speech."""
         out = []
         for c in self.cues:
             if self.fmt == "ass":
                 if SIGN_STYLE.search(c.extra.get("style", "")) or TYPESET.search(c.text):
                     continue
+            if KARAOKE.search(c.text):
+                continue
+            if strict and TOP.search(c.text):
+                continue
             plain = c.plain
+            if TLNOTE.search(plain):
+                continue
+            if strict and _sign_like(plain):
+                continue
             if not plain or MUSIC.search(plain):
                 continue
             if c.end - c.start > 10 or c.end <= c.start:
@@ -81,6 +95,14 @@ class Subtitle:
 
 
 # ------------------------------------------------------------------ helpers
+
+def _sign_like(plain):
+    """A short all-caps line with no sentence punctuation, e.g. "SHIBUYA STATION" or "EPISODE 4"."""
+    letters = [ch for ch in plain if ch.isalpha()]
+    if len(letters) < 3 or any(ch.islower() for ch in letters):
+        return False
+    return len(plain.split()) <= 5 and not re.search(r"[?!.,…\-]", plain)
+
 
 def normalize(text):
     """Plain comparable words: lowercase, no tags, sound descriptions, speaker labels or punctuation."""

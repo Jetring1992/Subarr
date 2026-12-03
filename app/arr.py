@@ -42,6 +42,9 @@ class ArrClient:
     def status(self):
         return self.get("/system/status")
 
+    def tags(self):
+        return self.get("/tag") or []
+
 
 class Sonarr(ArrClient):
     app = "sonarr"

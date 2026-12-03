@@ -202,6 +202,10 @@ class Engine:
     def sync_library(self, app):
         c = arr.client(app)
         seen = set()
+        try:
+            tag_names = {t["id"]: t.get("label") or "" for t in c.tags()}
+        except Exception:  # noqa: BLE001 - tags are only a hint for anime detection
+            tag_names = {}
         for it in c.items():
             iid = it["id"]
             seen.add(iid)
@@ -209,6 +213,7 @@ class Engine:
             meta = {"overview": it.get("overview") or "", "network": it.get("network") or it.get("studio") or "",
                     "genres": it.get("genres") or [], "series_type": it.get("seriesType") or "",
                     "original_language": (it.get("originalLanguage") or {}).get("name") or "",
+                    "tags": [tag_names[t] for t in it.get("tags") or [] if tag_names.get(t)],
                     "has_poster": bool(imgs.get("poster")), "has_fanart": bool(imgs.get("fanart"))}
             files = (it.get("statistics") or {}).get("episodeFileCount") if app == "sonarr" else \
                 (1 if it.get("hasFile") else 0)
@@ -353,6 +358,52 @@ class Engine:
             order.append(main)
         return {"info": info, "source": src, "audio": order, "target": target}, None
 
+    # ------------------------------------------------------------- anime
+    @staticmethod
+    def anime_reason(item):
+        """Why this show/movie counts as anime ('' if it doesn't). Anime subtitles are usually translated from
+        the Japanese, so an English dub's words won't match them even when the timing is perfect."""
+        item = item or {}
+        if item.get("anime") == 1:
+            return "set to anime on this page"
+        if item.get("anime") == 0 or not settings.get("anime_detect"):
+            return ""
+        meta = db.jload(item.get("meta"), {}) or {}
+        if (meta.get("series_type") or "").lower() == "anime":
+            return "Sonarr's series type is Anime"
+        if any((t or "").lower() == "anime" for t in meta.get("tags") or []):
+            return "tagged anime"
+        genres = [(g or "").lower() for g in meta.get("genres") or []]
+        if "anime" in genres:
+            return "genre Anime"
+        if "animation" in genres and (meta.get("original_language") or "").lower() == "japanese":
+            return "Japanese animation"
+        return ""
+
+    def is_anime(self, item):
+        return bool(self.anime_reason(item))
+
+    def check_plan(self, ch, anime):
+        """Which audio tracks to check against, in order, and how.
+
+        Normal: the subtitle's own language first (words compared), then the main track (timing).
+        Anime: timing only, against the original (usually Japanese) track; a dub only as a fallback, or when it's
+        the only track, with more slack (dub lines are written to fit the original mouth movements, so translated
+        subtitles land close to them, but not exactly). Signs, songs and notes are left out of the timing."""
+        if not anime:
+            return [(a, {}) for a in ch["audio"]]
+        tracks, target = ch["info"]["audio"], ch["target"]
+        orig = sorted([a for a in tracks if a["lang"] and a["lang"] != target],
+                      key=lambda a: (a["lang"] != "jpn", not a["default"]))
+        dub = [a for a in tracks if a["lang"] == target] or [a for a in tracks if not a["lang"]]
+        plan = []
+        if orig:
+            plan.append((orig[0], {"timing_only": True, "strict": True}))
+        if dub:
+            slack = max(float(settings.get("anime_dub_tolerance") or 0.75), cfg().tolerance)
+            plan.append((dub[0], {"timing_only": True, "strict": True, "tolerance": slack}))
+        return plan or [(ch["audio"][0], {"timing_only": True, "strict": True})]
+
     # ------------------------------------------------------------- the check
     def job_check(self, app, file_id, manual=False, forced=False):
         f = db.q1("SELECT * FROM files WHERE app=? AND file_id=?", (app, file_id))
@@ -385,10 +436,11 @@ class Engine:
             self._set(app, file_id, status="missing", detail=f"No {lname} subtitle.", source=None, verdict=None,
                       sig=sig, last_check=now())
             if settings.get("auto_generate_missing") and not report and not manual:
-                self.replace(app, file_id, name, f"no {lname} subtitle", manual, missing=True)
+                self.replace(app, file_id, name, f"no {lname} subtitle", manual, missing=True,
+                             anime=self.is_anime(item))
             return self.refresh_item(app, f["item_id"])
         if src["kind"] == "image":
-            self.check_picture(app, f, name, local, sig, src, ch, manual, report)
+            self.check_picture(app, f, name, local, sig, src, ch, manual, report, anime=self.is_anime(item))
             return self.refresh_item(app, f["item_id"])
         try:
             sub = self.load_sub(local, src)
@@ -396,11 +448,11 @@ class Engine:
             self._set(app, file_id, status="error", detail=f"Couldn't read the subtitle: {e}", sig=sig, last_check=now())
             return self.refresh_item(app, f["item_id"])
         duration = ch["info"]["duration"]
-        v, track = self.run_check(local, sub, src, ch, duration)
-        src["audio_n"], src["audio_lang"] = track["n"], track["lang"]
+        v, track = self.run_check(local, sub, src, ch, duration, anime=self.is_anime(item))
+        src["audio_n"], src["audio_lang"], src["check_kw"] = track["n"], track["lang"], track["kw"]
         self.apply_verdict(app, f, item, name, local, sig, src, sub, v, duration, manual, report=report)
 
-    def check_picture(self, app, f, name, local, sig, src, ch, manual, report=False):
+    def check_picture(self, app, f, name, local, sig, src, ch, manual, report=False, anime=False):
         """Picture subtitles (Blu-ray PGS, DVD VobSub): no words to read, but each picture's on-screen time is
         known, so the timing check (speech vs. subtitle on screen) still works. Usually disc subs are right."""
         file_id = f["file_id"]
@@ -427,10 +479,10 @@ class Engine:
         elif v["kind"] in sync.FIXABLE:
             msg = (f"Picture subtitles ({kind}) are out of sync: {v['detail']} They're images, so Subarr can't "
                    "re-time them; Generate makes a text subtitle instead.")
-            auto = self.will_replace() and not settings.get("dry_run") and not report
+            auto = self.will_replace(anime) and not settings.get("dry_run") and not report
             self._set(app, file_id, status="bad", detail=msg + (" A replacement is queued." if auto else ""), **store)
             if auto:
-                self.replace(app, file_id, name, "the picture subtitles are out of sync", manual)
+                self.replace(app, file_id, name, "the picture subtitles are out of sync", manual, anime=anime)
         else:
             self._set(app, file_id, status=unsure, **store,
                       detail=(trusted_msg + " The quick timing check couldn't confirm it (not enough clear dialogue).")
@@ -447,19 +499,28 @@ class Engine:
     def clip_fn(self, local, audio_n):
         return lambda start, length: media.audio(local, audio_n, start, length)
 
-    def run_check(self, local, sub, src, ch, duration):
-        """Check against the same-language audio first; if that can't decide, try the main audio track."""
+    def run_check(self, local, sub, src, ch, duration, anime=False):
+        """Check against the same-language audio first; if that can't decide, try the main audio track.
+        Anime: see check_plan. The returned track carries how it was checked ("kw"), so a fix is verified the
+        same way."""
         c = cfg()
         results = []
-        for a in ch["audio"]:
-            v = sync.check(self.clip_fn(local, a["n"]), sub, src["lang"], a["lang"], duration, c)
-            results.append((v, a))
+        for a, kw in self.check_plan(ch, anime):
+            v = sync.check(self.clip_fn(local, a["n"]), sub, src["lang"], a["lang"], duration, c, **kw)
+            if anime:
+                lname = languages.name(a["lang"]) if a["lang"] else "main"
+                v["detail"] += (f" (Anime: timing checked against the {lname} audio"
+                                + (f", a dub, so within {kw['tolerance']:.2f}s counts as in sync" if kw.get("tolerance")
+                                   else "") + ".)")
+            t = {**a, "kw": kw}
+            results.append((v, t))
             if v["kind"] in ("in_sync",) + sync.FIXABLE:
-                return v, a
+                return v, t
         if len(results) > 1:
             (v1, _), (v2, a2) = results[0], results[1]
-            # a dub's script rarely matches the subtitles word for word: don't call it wrong on that alone
-            if v1["kind"] == "mismatch" and v2["kind"] != "mismatch":
+            # a dub's script rarely matches the subtitles word for word: don't call it wrong on that alone.
+            # The words being only partly alike ("unclear") is just as much a dub's doing as not at all.
+            if v1["kind"] in ("mismatch", "unclear") and v2["kind"] != "mismatch":
                 return v2, a2
         return results[0]
 
@@ -481,14 +542,15 @@ class Engine:
                 self._set(app, file_id, **store)
                 self.fix(app, f, item, name, local, src, sub, v, duration, manual)
         elif kind in ("mismatch", "unclear"):
-            auto = self.will_replace()
+            anime = self.is_anime(item)
+            auto = self.will_replace(anime)
             msg = v["detail"] + (" Not monitored, so nothing was changed: press Generate to replace it." if report else
                                  " Dry run: would replace it." if dry else
                                  " A replacement is queued." if auto and not manual else
                                  " Use Generate to make a new one.")
             self._set(app, file_id, status="bad", detail=msg, **store)
             if auto and not manual and not dry:
-                self.replace(app, file_id, name, "the subtitle can't be fixed", manual)
+                self.replace(app, file_id, name, "the subtitle can't be fixed", manual, anime=anime)
         else:
             self._set(app, file_id, status="review", detail=v["detail"], **store)
             if not report:  # a library-wide Check All shouldn't flood Activity and notifications
@@ -500,12 +562,14 @@ class Engine:
     def fix(self, app, f, item, name, local, src, sub, v, duration, manual):
         file_id = f["file_id"]
         new = sync.apply_fix(sub, v)
-        vv = sync.verify(self.clip_fn(local, src["audio_n"]), new, src["lang"], src.get("audio_lang"), duration, cfg())
+        vv = sync.verify(self.clip_fn(local, src["audio_n"]), new, src["lang"], src.get("audio_lang"), duration, cfg(),
+                         **(src.get("check_kw") or {}))
         if vv["kind"] != "in_sync":
             msg = f"{v['detail']} Re-timing didn't check out ({vv['detail']})"
-            if self.will_replace() and not manual:
+            anime = self.is_anime(item)
+            if self.will_replace(anime) and not manual:
                 self._set(app, file_id, status="bad", detail=msg + " A replacement is queued.")
-                self.replace(app, file_id, name, "re-timing failed", manual)
+                self.replace(app, file_id, name, "re-timing failed", manual, anime=anime)
             else:
                 self._set(app, file_id, status="bad", detail=msg + " Use Generate to make a new one.")
             db.log("failed", f"Couldn't re-time {name}", msg, app, f["item_id"], file_id)
@@ -535,14 +599,24 @@ class Engine:
     def bazarr_on():
         return bazarr.Bazarr().configured and bool(settings.get("bazarr_replace"))
 
-    def will_replace(self):
-        return bool(settings.get("auto_generate_bad")) or self.bazarr_on()
+    @staticmethod
+    def auto_generates(anime=False):
+        """Whisper may generate on its own. Not for anime unless allowed: a translation made by Whisper from
+        Japanese is rough, so for anime only Bazarr is asked automatically and Generate is up to you."""
+        return not anime or bool(settings.get("anime_auto_generate"))
 
-    def replace(self, app, file_id, name, why, manual=False, missing=False, model=None):
+    def will_replace(self, anime=False):
+        return (bool(settings.get("auto_generate_bad")) and self.auto_generates(anime)) or self.bazarr_on()
+
+    def replace(self, app, file_id, name, why, manual=False, missing=False, model=None, anime=None):
         """A file needs a new subtitle: ask Bazarr for a better one if it's set up, otherwise generate."""
         if settings.get("dry_run") and not manual:
             return
-        gen_after = bool(manual or settings.get("auto_generate_missing" if missing else "auto_generate_bad"))
+        if anime is None:
+            f = db.q1("SELECT item_id FROM files WHERE app=? AND file_id=?", (app, file_id)) or {}
+            anime = self.is_anime(db.q1("SELECT * FROM items WHERE app=? AND item_id=?", (app, f.get("item_id"))))
+        gen_after = bool(manual or (settings.get("auto_generate_missing" if missing else "auto_generate_bad")
+                                    and self.auto_generates(anime)))
         if self.bazarr_on():
             self._set(app, file_id, status="bazarr_queued", detail=f"Asking Bazarr for a better subtitle ({why}).")
             if manual:
@@ -616,6 +690,7 @@ class Engine:
         ch, err = self.choose(local, self.dub_info(app, f))
         if err:
             return give_up(err)
+        anime = self.is_anime(item)
         src = ch["source"]
         if src and src["kind"] == "sidecar":
             current = src["path"]
@@ -668,13 +743,14 @@ class Engine:
                 sub = subs.load(path)
                 cand_src = {"kind": "sidecar", "path": path, "fmt": "ass" if path.lower().endswith((".ass", ".ssa"))
                             else "srt", "lang": target}
-                v, track = self.run_check(local, sub, cand_src, ch, duration)
+                v, track = self.run_check(local, sub, cand_src, ch, duration, anime=anime)
                 result = None
                 if v["kind"] == "in_sync":
                     result = f"{picked}: {v['detail']}"
                 elif v["kind"] in sync.FIXABLE:
                     fixed = sync.apply_fix(sub, v)
-                    vv = sync.verify(self.clip_fn(local, track["n"]), fixed, target, track["lang"], duration, cfg())
+                    vv = sync.verify(self.clip_fn(local, track["n"]), fixed, target, track["lang"], duration, cfg(),
+                                     **track["kw"])
                     if vv["kind"] == "in_sync":
                         writer.write_text(path, fixed.dumps())
                         result = f"{picked}: {v['detail']} Re-timed and confirmed."
@@ -685,7 +761,7 @@ class Engine:
                     msg += self.strip_if_bad(app, f, local, src)
                     self._set(app, file_id, status="replaced", detail=msg, sig=local_sig(local), last_check=now(),
                               verdict=json.dumps(v),
-                              source=json.dumps({**cand_src, "written": path, "change": cid,
+                              source=json.dumps({**cand_src, "written": path, "change": cid, "check_kw": track["kw"],
                                                  "audio_n": track["n"], "audio_lang": track["lang"]}))
                     db.log("fixed", f"Replaced via Bazarr: {name}", msg, app, f["item_id"], file_id)
                     notify.send("fixed", f"Replaced via Bazarr: {name}", msg)

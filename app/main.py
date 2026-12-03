@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from . import arr, asr, auth, bazarr, db, languages, notify, peer, settings, vocab
 from .engine import engine
 
-__version__ = "0.10.0"
+__version__ = "0.11.0"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -458,6 +458,9 @@ def item_page(request: Request, app_name: str, item_id: int):
     dubs = peer.files(app_name, item_id) if peer.configured() else {}
     for f in files:
         f["dub"] = dubs.get(int(f["file_id"])) or {}
+    item["anime_why"] = engine.anime_reason(item)
+    auto_item = dict(item, anime=None)
+    item["anime_auto"] = engine.anime_reason(auto_item)
     return render(request, "item.html", item=item, app_name=app_name, seasons=seasons, log=log, bulk=bulk,
                   dubbarr_link=peer.link(f"/item/{app_name}/{item_id}") if peer.configured() else "",
                   s=item["s"] if "s" in item else db.jload(item["summary"], {}) or {})
@@ -637,6 +640,17 @@ async def api_library_check(request: Request):
     return {"ok": True, "queued": len(ids)}
 
 
+@app.post("/api/items/{app_name}/{item_id}/anime")
+async def api_anime(request: Request, app_name: str, item_id: int):
+    data = await request.json()
+    mode = str(data.get("mode") or "auto")
+    if mode not in ("auto", "on", "off"):
+        return JSONResponse({"error": "mode must be auto, on or off"}, 400)
+    db.x("UPDATE items SET anime=? WHERE app=? AND item_id=?",
+         ({"auto": None, "on": 1, "off": 0}[mode], app_name, item_id))
+    return {"ok": True}
+
+
 @app.post("/api/items/{app_name}/{item_id}/words")
 async def api_words(request: Request, app_name: str, item_id: int):
     data = await body(request)
@@ -713,6 +727,7 @@ SETTING_TYPES = {
     "check_hours": str, "check_days": list,
     "max_line_chars": int, "whisper_idle_minutes": int, "backup_days": int, "video_backup_days": int,
     "dubbarr_url": str, "dubbarr_api_key": str, "dubbarr_nodub": bool,
+    "anime_detect": bool, "anime_auto_generate": bool, "anime_dub_tolerance": float,
     "bazarr_url": str, "bazarr_api_key": str, "bazarr_replace": bool, "bazarr_candidates": int,
     "bazarr_daily_limit": int, "notify_urls": str, "notify_events": list,
     "plex_url": str, "plex_token": str, "plex_path_mappings": str, "jellyfin_url": str, "jellyfin_api_key": str,
