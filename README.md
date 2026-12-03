@@ -85,6 +85,8 @@ Plex and Jellyfin can be told to refresh right away (Settings → Plex / Jellyfi
 
 ## Install
 
+**Step-by-step for Unraid, Docker Compose, `docker run`, TrueNAS SCALE, Synology and Kubernetes: [docs/INSTALL.md](docs/INSTALL.md).** Short versions below.
+
 ### Unraid
 
 1. Unraid's template dropdown only lists templates already on the server, so download it there first. Open the terminal (the `>_` icon top right) and run:

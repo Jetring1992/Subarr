@@ -1,0 +1,85 @@
+# Subarr on Kubernetes. Apply in a namespace: kubectl -n media apply -f subarr.yaml
+# Edit the "media" volume at the bottom first (same storage Sonarr/Radarr use).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: subarr-config
+  labels: {app: subarr}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi       # database, backups and any extra Whisper models
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: subarr
+  labels: {app: subarr}
+spec:
+  replicas: 1                 # SQLite on /config: never more than one
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: subarr}
+  template:
+    metadata:
+      labels: {app: subarr}
+    spec:
+      securityContext:
+        runAsUser: 1000         # the user that owns your media
+        runAsGroup: 1000
+        fsGroup: 1000
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: subarr
+          image: ghcr.io/jetring1992/subarr:latest
+          imagePullPolicy: Always
+          ports:
+            - {name: http, containerPort: 6464}
+          env:
+            - name: TZ
+              value: America/New_York
+            # Optional: secrets instead of the web UI
+            # - name: SONARR_URL
+            #   value: http://sonarr.media.svc.cluster.local:8989
+            # - name: SONARR_API_KEY
+            #   valueFrom: {secretKeyRef: {name: subarr, key: sonarr-api-key}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 250m, memory: 1Gi}
+            limits:
+              memory: 6Gi
+          readinessProbe:
+            httpGet: {path: /api/health, port: http}
+            periodSeconds: 15
+          livenessProbe:
+            httpGet: {path: /api/health, port: http}
+            initialDelaySeconds: 60
+            periodSeconds: 60
+          volumeMounts:
+            - {name: config, mountPath: /config}
+            - {name: tmp, mountPath: /tmp}
+            - {name: media, mountPath: /media, readOnly: false}
+      volumes:
+        - name: config
+          persistentVolumeClaim: {claimName: subarr-config}
+        - name: tmp
+          emptyDir: {sizeLimit: 2Gi}
+        - name: media               # EDIT ME: the storage Sonarr/Radarr use
+          hostPath: {path: /srv/media, type: Directory}
+          # persistentVolumeClaim: {claimName: media}
+          # nfs: {server: 192.168.1.10, path: /export/media}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: subarr
+  labels: {app: subarr}
+spec:
+  selector: {app: subarr}
+  ports:
+    - {name: http, port: 6464, targetPort: http}
