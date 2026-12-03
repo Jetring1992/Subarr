@@ -1,0 +1,49 @@
+name: Wiki
+
+# Publishes docs/wiki (plus docs/INSTALL.md as the Installation page) to the GitHub wiki.
+# GitHub only creates the wiki's storage once its first page exists: open the Wiki tab,
+# press "Create the first page" and save it once. This workflow then replaces it.
+
+on:
+  push:
+    branches: [main]
+    paths: ["docs/wiki/**", "docs/INSTALL.md", ".github/workflows/wiki.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if ! git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/${REPO}.wiki.git" wiki; then
+            echo "::error::The wiki isn't set up yet. Open the repository's Wiki tab, press 'Create the first page', save it, then re-run this workflow."
+            exit 1
+          fi
+          find wiki -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp docs/wiki/*.md wiki/
+          # the install guide lives in docs/ so it also works from the repo; fix its repo-relative links
+          sed -e "s#](\.\./#](https://github.com/${REPO}/tree/main/#g" docs/INSTALL.md > wiki/Installation.md
+          cd wiki
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Wiki already up to date."
+          else
+            git commit -m "Update from ${GITHUB_SHA::7}"
+            git push
+          fi

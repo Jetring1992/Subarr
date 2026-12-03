@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest something Subarr should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The situation or problem, e.g. "my anime subtitles are…"
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: How you'd like it to work. Rough ideas are fine.
+  - type: textarea
+    id: else
+    attributes:
+      label: Anything else?
+      description: Workarounds you've tried, other apps that do it, screenshots.

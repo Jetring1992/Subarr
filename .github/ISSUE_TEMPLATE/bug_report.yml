@@ -1,0 +1,56 @@
+name: Bug report
+description: Something in Subarr doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Questions and setup help go in [Discussions](https://github.com/Jetring1992/Subarr/discussions), and security problems in a [private report](https://github.com/Jetring1992/Subarr/security/advisories/new).
+        **Remove API keys, passwords and tokens** from anything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead. Screenshots help.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Subarr version
+      description: Shown in Settings, or at /api/status
+      placeholder: "0.11.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: image
+    attributes:
+      label: Image
+      options: ["latest (CPU)", "cuda (NVIDIA GPU)"]
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where it runs
+      options: [Unraid, Docker / Compose, TrueNAS SCALE, Synology, Kubernetes, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: file
+    attributes:
+      label: File details (if it's about one file)
+      description: The status and detail text from the episode's page, and what "Spots checked" shows.
+      render: text
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Settings → Diagnostics → what it shows.
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Container log
+      description: The lines around the problem (docker logs subarr).
+      render: text

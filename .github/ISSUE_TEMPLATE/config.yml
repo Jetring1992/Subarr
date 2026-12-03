@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and setup help
+    url: https://github.com/Jetring1992/Subarr/discussions
+    about: Ask in Discussions. Others may have hit the same thing.
+  - name: Wiki
+    url: https://github.com/Jetring1992/Subarr/wiki
+    about: Install guides, how checking works, settings, troubleshooting.
+  - name: Report a security problem
+    url: https://github.com/Jetring1992/Subarr/security/advisories/new
+    about: Please report vulnerabilities privately, not as an issue.
