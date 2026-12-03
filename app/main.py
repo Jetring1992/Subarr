@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from . import arr, asr, auth, bazarr, db, languages, notify, peer, settings, vocab
 from .engine import engine
 
-__version__ = "0.9.0"
+__version__ = "0.9.1"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -683,13 +683,13 @@ SETTING_TYPES = {
     "check_clips": int, "min_clips": int, "clip_seconds": int, "sync_tolerance": float, "skip_edges_sec": int,
     "whisper_device": str, "check_model": str, "generate_model": str, "cpu_threads": int, "quiet_hours": str,
     "check_hours": str, "check_days": list,
-    "max_line_chars": int, "backup_days": int, "video_backup_days": int,
+    "max_line_chars": int, "whisper_idle_minutes": int, "backup_days": int, "video_backup_days": int,
     "dubbarr_url": str, "dubbarr_api_key": str, "dubbarr_nodub": bool,
     "bazarr_url": str, "bazarr_api_key": str, "bazarr_replace": bool, "bazarr_candidates": int,
     "bazarr_daily_limit": int, "notify_urls": str, "notify_events": list,
     "plex_url": str, "plex_token": str, "plex_path_mappings": str, "jellyfin_url": str, "jellyfin_api_key": str,
 }
-LIMITS = {"bazarr_candidates": (1, 10), "bazarr_daily_limit": (1, 1000), "scan_interval_min": (15, 10080), "check_clips": (3, 10), "min_clips": (2, 8), "clip_seconds": (15, 60),
+LIMITS = {"whisper_idle_minutes": (1, 240), "bazarr_candidates": (1, 10), "bazarr_daily_limit": (1, 1000), "scan_interval_min": (15, 10080), "check_clips": (3, 10), "min_clips": (2, 8), "clip_seconds": (15, 60),
           "skip_edges_sec": (0, 600), "cpu_threads": (0, 64), "max_line_chars": (20, 80), "backup_days": (1, 365), "video_backup_days": (1, 365)}
 
 

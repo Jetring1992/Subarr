@@ -50,7 +50,8 @@ DEFAULTS = {
     "whisper_device": "auto",          # auto | cpu | cuda
     "check_model": "small",
     "generate_model": "auto",          # auto: large-v3-turbo with a GPU, small on a CPU
-    "cpu_threads": 0,                  # 0 = let faster-whisper decide
+    "cpu_threads": 0,
+    "whisper_idle_minutes": 5,         # stop the Whisper process after this long idle (frees the GPU/RAM)                  # 0 = let faster-whisper decide
     "quiet_hours": "",                 # e.g. "1-7": full generation only runs in these hours (empty = any time)
     "check_hours": "",                 # e.g. "1-7": automatic checks only run in these hours (empty = any time)
     "check_days": [0, 1, 2, 3, 4, 5, 6],  # weekdays automatic work may run (0 = Monday)

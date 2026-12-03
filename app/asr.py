@@ -5,6 +5,7 @@ Everything else in Subarr talks to speech through `backend`, so tests can swap i
 import logging
 import os
 import threading
+import time
 from dataclasses import dataclass
 
 import numpy as np
@@ -51,12 +52,22 @@ def available():
         return False
 
 
+_cuda = None
+
+
 def cuda_ok():
-    try:
-        import ctranslate2
-        return ctranslate2.get_cuda_device_count() > 0
-    except Exception:  # noqa: BLE001
-        return False
+    """Is there a usable NVIDIA GPU? Asked once, in a throwaway process, so the main process never opens the GPU."""
+    global _cuda
+    if _cuda is None:
+        import subprocess
+        import sys
+        try:
+            r = subprocess.run([sys.executable, "-c", "import ctranslate2; print(ctranslate2.get_cuda_device_count())"],
+                               capture_output=True, text=True, timeout=60)
+            _cuda = r.returncode == 0 and r.stdout.strip().isdigit() and int(r.stdout.strip()) > 0
+        except (OSError, subprocess.TimeoutExpired):
+            _cuda = False
+    return _cuda
 
 
 def device():
@@ -67,28 +78,119 @@ def device():
 
 
 class WhisperBackend:
-    def __init__(self):
-        self._model = None
-        self._key = None
-        self._lock = threading.Lock()
+    """Whisper runs in a child process (asr_worker) that's stopped after a few idle minutes, so an idle Subarr
+    holds no GPU memory (or RAM) and doesn't show up as a GPU user. Voice detection stays in this process: it's
+    small and CPU-only."""
 
-    def model(self, name):
-        dev = device()
-        key = (name, dev)
+    def __init__(self):
+        self._proc = None
+        self._conn = None
+        self._lock = threading.Lock()
+        self._last_used = 0.0
+        self.busy = False
+        threading.Thread(target=self._reaper, daemon=True, name="whisper-reaper").start()
+
+    # -------------------------------------------------------------- the child process
+    def _start(self):
+        """Start `python -m app.asr_worker` and connect to it over a private unix socket."""
+        import secrets
+        import subprocess
+        import sys
+        import tempfile
+        from multiprocessing.connection import Listener
+        key = secrets.token_bytes(32)
+        sock_dir = tempfile.mkdtemp(prefix="subarr-whisper-", dir=os.environ.get("SUBARR_TMP") or None)
+        addr = os.path.join(sock_dir, "s")
+        listener = Listener(addr, family="AF_UNIX", authkey=key)
+        try:
+            root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            self._proc = subprocess.Popen([sys.executable, "-m", "app.asr_worker", addr, EXTRA_MODEL_DIR], cwd=root,
+                                          stdin=subprocess.PIPE, env=dict(os.environ, WHISPER_MODEL_DIR=MODEL_DIR))
+            self._proc.stdin.write((key.hex() + "\n").encode())
+            self._proc.stdin.close()
+            sock = getattr(getattr(listener, "_listener", None), "_socket", None)
+            if sock is not None:
+                sock.settimeout(120)  # don't hang forever if the process can't start
+            self._conn = listener.accept()
+        except Exception:
+            if self._proc and self._proc.poll() is None:
+                self._proc.kill()
+            self._proc, self._conn = None, None
+            raise RuntimeError("couldn't start the Whisper process") from None
+        finally:
+            listener.close()
+            try:
+                os.rmdir(sock_dir)
+            except OSError:
+                pass
+        log.info("Whisper process started (pid %s)", self._proc.pid)
+
+    def _stop(self, why=""):
+        if self._proc is None:
+            return
+        try:
+            self._conn.send(("quit", None))
+            self._proc.wait(10)
+        except Exception:  # noqa: BLE001 - already gone / not answering
+            pass
+        if self._proc.poll() is None:
+            self._proc.kill()
+            self._proc.wait(5)
+        try:
+            self._conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+        log.info("Whisper process stopped%s", f" ({why})" if why else "")
+        self._proc, self._conn = None, None
+
+    def running(self):
+        return self._proc is not None and self._proc.poll() is None
+
+    def idle_seconds(self):
+        return max(0, int(float(settings.get("whisper_idle_minutes") or 5) * 60))
+
+    def _reaper(self):
+        while True:
+            time.sleep(15)
+            try:
+                self.reap_once()
+            except Exception:  # noqa: BLE001
+                log.exception("whisper reaper")
+
+    def reap_once(self):
+        if not self._lock.acquire(blocking=False):
+            return  # working right now
+        try:
+            if self.running() and not self.busy and time.time() - self._last_used > self.idle_seconds():
+                self._stop("idle: GPU/memory released")
+        finally:
+            self._lock.release()
+
+    def unload(self):
         with self._lock:
-            if self._key != key:
-                from faster_whisper import WhisperModel  # heavy import, only when needed
-                self._model = None  # free the old one first (RAM/VRAM)
-                kw = {"device": dev, "compute_type": "float16" if dev == "cuda" else "int8",
-                      "cpu_threads": int(settings.get("cpu_threads") or 0)}
-                try:  # baked into the image: no network needed
-                    self._model = WhisperModel(name, local_files_only=True, download_root=MODEL_DIR, **kw)
-                except Exception:  # noqa: BLE001 - another size was picked: fetch it once into /config/models
-                    log.info("loading/downloading Whisper model %s into %s", name, EXTRA_MODEL_DIR)
-                    os.makedirs(EXTRA_MODEL_DIR, exist_ok=True)
-                    self._model = WhisperModel(name, download_root=EXTRA_MODEL_DIR, **kw)
-                self._key = key
-            return self._model
+            self._stop("asked to")
+
+    def _call(self, cmd, arg):
+        with self._lock:
+            self.busy = True
+            try:
+                for attempt in (1, 2):
+                    if not self.running():
+                        self._start()
+                    try:
+                        self._conn.send((cmd, arg))
+                        status, res = self._conn.recv()
+                        break
+                    except (EOFError, OSError, BrokenPipeError):
+                        self._stop("it crashed")  # e.g. out of memory: start fresh once
+                        if attempt == 2:
+                            raise RuntimeError("the Whisper process stopped unexpectedly (out of memory?)")
+                if status != "ok":
+                    raise RuntimeError(res)
+                return res
+            finally:
+                self.busy = False
+                self._last_used = time.time()
 
     def vad(self, samples, min_silence_ms=300):
         """Speech regions in seconds: [(start, end)]."""
@@ -99,18 +201,21 @@ class WhisperBackend:
         return [(s["start"] / SR, s["end"] / SR) for s in get_speech_timestamps(samples, opts)]
 
     def transcribe(self, samples, model_name, language=None, task="transcribe", full=False, hotwords=None):
-        m = self.model(model_name)
-        segs, info = m.transcribe(
-            samples, language=language, task=task, word_timestamps=True, vad_filter=True, hotwords=hotwords or None,
-            vad_parameters={"min_silence_duration_ms": 500, "speech_pad_ms": 200},
-            beam_size=5 if full else 2, condition_on_previous_text=False,
-            hallucination_silence_threshold=2.0 if full else None)
-        words, segments = [], []
-        for s in segs:
-            segments.append((s.start, s.end, s.text.strip(), float(s.no_speech_prob)))
-            for w in s.words or []:
-                words.append(Word(float(w.start), float(w.end), w.word, float(w.probability)))
-        return Transcript(words, segments, info.language, float(info.language_probability))
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".npy", dir=os.environ.get("SUBARR_TMP") or None, delete=False) as fh:
+            path = fh.name
+        try:
+            np.save(path, np.ascontiguousarray(samples, dtype=np.float32))
+            res = self._call("transcribe", {
+                "path": path, "model": model_name, "device": device(), "cpu_threads": int(settings.get("cpu_threads") or 0),
+                "language": language, "task": task, "full": full, "hotwords": hotwords})
+        finally:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        words = [Word(*w) for w in res["words"]]
+        return Transcript(words, [tuple(x) for x in res["segments"]], res["language"], res["language_probability"])
 
 
 backend = WhisperBackend()

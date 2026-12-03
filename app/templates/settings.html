@@ -66,6 +66,7 @@
     <small>Bigger models make fewer mistakes. If generated subtitles get the phrasing wrong (like "into" where it should be "in two"), use a bigger model for more accuracy: large-v3-turbo (fast on a GPU) or large-v3 (the most accurate, and the best one for translating foreign audio into English). On a CPU, large models are several times slower than small. auto = large-v3-turbo with a GPU, small on a CPU.</small>
     <select class="input" name="generate_model">{% for m in gen_models %}<option {{ 'selected' if s.generate_model == m }}>{{ m }}</option>{% endfor %}</select></label>
   {{ inp('cpu_threads', 'CPU threads (0 = automatic)', 'number', 'Lower this to leave cores free for Plex.') }}
+  {{ inp('whisper_idle_minutes', 'Release the GPU after (minutes idle)', 'number', "Whisper runs in its own process that stops when there's nothing to do, so an idle Subarr holds no GPU memory and doesn't show as using the GPU. Starting it again takes a few seconds.") }}
   {{ inp('max_line_chars', 'Characters per subtitle line', 'number') }}
 </div>
 

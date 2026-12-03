@@ -30,6 +30,7 @@ jobs:
         env:
           SUBARR_CONFIG: /tmp/subarr-test
       - run: python -m tests.test_text
+      - run: python -m tests.test_worker
       - run: python -m tests.test_app
 
   build:
