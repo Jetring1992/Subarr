@@ -9,7 +9,7 @@ import os
 import shutil
 import time
 
-from . import db, languages, media, settings
+from . import db, languages, media, peer, settings
 
 log = logging.getLogger("subarr.writer")
 BACKUP_DIR = ".subarr-backup"
@@ -82,6 +82,11 @@ def remove_embedded(app, item_id, file_id, video, sub_n):
     st = os.stat(video)
     if st.st_nlink > 1:
         raise RuntimeError("the file is hardlinked (probably still seeding), so it wasn't rewritten")
+    with peer.file_lock(app, file_id):  # Dubbarr may want to rewrite this video too: take turns
+        return _remove_embedded(app, item_id, file_id, video, sub_n)
+
+
+def _remove_embedded(app, item_id, file_id, video, sub_n):
     before = media.probe(video)
     tmp = os.path.join(os.path.dirname(video), "." + os.path.basename(video) + ".subarr-tmp" +
                        os.path.splitext(video)[1])

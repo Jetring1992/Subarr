@@ -13,10 +13,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import arr, asr, auth, bazarr, db, languages, notify, settings, vocab
+from . import arr, asr, auth, bazarr, db, languages, notify, peer, settings, vocab
 from .engine import engine
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -215,6 +215,7 @@ def render(request, name, **ctx):
         "dry_run": settings.get("dry_run"),
         "apps": {a: arr.client(a).configured for a in ("sonarr", "radarr")},
         "bazarr_on": bazarr.Bazarr().configured,
+        "dubbarr_on": peer.configured(),
         "next_scan": engine.next_full_scan,
         "busy": engine.current is not None,
         "current": job_label(engine.current),
@@ -454,7 +455,11 @@ def item_page(request: Request, app_name: str, item_id: int):
     bulk = {k: groups(v) for k, v in seasons.items()}
     bulk["show"] = groups(files)
     log = db.q("SELECT * FROM activity WHERE app=? AND item_id=? ORDER BY id DESC LIMIT 30", (app_name, item_id))
+    dubs = peer.files(app_name, item_id) if peer.configured() else {}
+    for f in files:
+        f["dub"] = dubs.get(int(f["file_id"])) or {}
     return render(request, "item.html", item=item, app_name=app_name, seasons=seasons, log=log, bulk=bulk,
+                  dubbarr_link=peer.link(f"/item/{app_name}/{item_id}") if peer.configured() else "",
                   s=item["s"] if "s" in item else db.jload(item["summary"], {}) or {})
 
 
@@ -553,6 +558,44 @@ async def api_items(request: Request, action: str):
     return JSONResponse({"error": "unknown action"}, 400)
 
 
+# ------------------------------------------------------------------ the sister app (Dubbarr)
+
+@app.get("/api/peer/hello")
+def peer_hello():
+    return {"app": peer.ME, "version": __version__}
+
+
+@app.get("/api/peer/files")
+def peer_files(app: str, item_id: int):
+    """Subtitle status of every file of a show/movie, for Dubbarr's episode page."""
+    if app not in ("sonarr", "radarr"):
+        return JSONResponse({"error": "bad app"}, 400)
+    out = {}
+    for f in db.q("SELECT file_id, status, detail FROM files WHERE app=? AND item_id=?", (app, item_id)):
+        label, cls = STATUS.get(f["status"], (f["status"], "off"))
+        out[str(f["file_id"])] = {"status": f["status"], "label": label, "class": cls,
+                                  "detail": (f["detail"] or "")[:300]}
+    return {"files": out, "url": f"/item/{app}/{item_id}"}
+
+
+@app.post("/api/peer/lock")
+async def peer_lock(request: Request):
+    data = await body(request)
+    k, owner = str(data.get("key") or ""), str(data.get("owner") or "")
+    if not k or not owner:
+        return JSONResponse({"error": "key and owner"}, 400)
+    if not peer.take(k, owner):
+        return JSONResponse({"ok": False, "busy": True}, 409)
+    return {"ok": True}
+
+
+@app.post("/api/peer/unlock")
+async def peer_unlock(request: Request):
+    data = await body(request)
+    peer.release(str(data.get("key") or ""), str(data.get("owner") or ""))
+    return {"ok": True}
+
+
 @app.post("/api/library/check")
 async def api_library_check(request: Request):
     """Check All: every title in Series or Movies (or the ones given), once. Unmonitored ones: report only."""
@@ -641,6 +684,7 @@ SETTING_TYPES = {
     "whisper_device": str, "check_model": str, "generate_model": str, "cpu_threads": int, "quiet_hours": str,
     "check_hours": str, "check_days": list,
     "max_line_chars": int, "backup_days": int, "video_backup_days": int,
+    "dubbarr_url": str, "dubbarr_api_key": str, "dubbarr_nodub": bool,
     "bazarr_url": str, "bazarr_api_key": str, "bazarr_replace": bool, "bazarr_candidates": int,
     "bazarr_daily_limit": int, "notify_urls": str, "notify_events": list,
     "plex_url": str, "plex_token": str, "plex_path_mappings": str, "jellyfin_url": str, "jellyfin_api_key": str,
@@ -711,6 +755,16 @@ async def api_credentials(request: Request):
 
 @app.post("/api/settings/test/{app_name}")
 async def api_test(request: Request, app_name: str):
+    if app_name == "dubbarr":
+        data = await body(request)
+        url = str(data.get("url") or settings.get("dubbarr_url") or "")
+        key = data.get("api_key")
+        if not key or str(key).startswith("•"):
+            key = settings.get("dubbarr_api_key")
+        try:
+            return {"ok": True, "version": peer.hello(url, key).get("version", "?")}
+        except (RuntimeError, ValueError) as e:
+            return JSONResponse({"ok": False, "error": str(e)}, 400)
     if app_name == "bazarr":
         data = await body(request)
         url = str(data.get("url") or settings.get("bazarr_url") or "")

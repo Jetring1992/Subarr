@@ -32,6 +32,7 @@
     <div class="sidebox">
       <div><span>Sonarr</span>{% if apps.sonarr %}<span class="g">● Connected</span>{% else %}<a href="/settings">Set up</a>{% endif %}</div>
       <div><span>Radarr</span>{% if apps.radarr %}<span class="g">● Connected</span>{% else %}<a href="/settings">Set up</a>{% endif %}</div>
+      <div><span>Dubbarr</span>{% if dubbarr_on %}<span class="g">● Connected</span>{% else %}<a href="/settings">Set up</a>{% endif %}</div>
       <div><span>Bazarr</span>{% if bazarr_on %}<span class="g">● Connected</span>{% else %}<a href="/settings">Set up</a>{% endif %}</div>
       <div><span>Language</span><span>{{ target }}</span></div>
       <div><span>Next scan</span><span>{{ next_scan|ago if next_scan else 'soon' }}</span></div>

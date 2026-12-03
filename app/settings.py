@@ -35,6 +35,11 @@ DEFAULTS = {
     "bazarr_replace": True,            # when a subtitle can't be fixed (or is missing and generation is on)
     "bazarr_candidates": 3,            # downloads to try per file before generating
     "bazarr_daily_limit": 20,          # downloads per day, all files together (provider quotas)
+    # dubbarr (the sister app): shares what each audio track really is, takes turns rewriting videos
+    "dubbarr_url": "",
+    "dubbarr_api_key": "",
+    "dubbarr_nodub": True,             # files with no audio in your language get their subtitles looked after,
+                                       # even if the show isn't monitored here
     # sync check
     "check_clips": 5,                  # good clips wanted per file
     "min_clips": 3,                    # fewer than this -> Needs review
@@ -68,7 +73,7 @@ DEFAULTS = {
     "gen_auto_done": False,
 }
 
-SECRET_KEYS = {"sonarr_api_key", "radarr_api_key", "bazarr_api_key", "plex_token", "jellyfin_api_key", "secret_key", "api_key"}
+SECRET_KEYS = {"sonarr_api_key", "radarr_api_key", "bazarr_api_key", "dubbarr_api_key", "plex_token", "jellyfin_api_key", "secret_key", "api_key"}
 
 ENV_OVERRIDES = {
     "sonarr_url": "SONARR_URL",
@@ -76,6 +81,8 @@ ENV_OVERRIDES = {
     "radarr_url": "RADARR_URL",
     "radarr_api_key": "RADARR_API_KEY",
     "bazarr_url": "BAZARR_URL",
+    "dubbarr_url": "DUBBARR_URL",
+    "dubbarr_api_key": "DUBBARR_API_KEY",
     "bazarr_api_key": "BAZARR_API_KEY",
     "plex_url": "PLEX_URL",
     "plex_token": "PLEX_TOKEN",

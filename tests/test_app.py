@@ -176,6 +176,39 @@ def b_blacklist(seriesid: int = Form(), episodeid: int = Form(), provider: str =
     return None
 
 
+# ------------------------------------------------------------------ fake Dubbarr (the sister app's peer API)
+D = {"audio": {}, "nodub": [], "busy": set(), "locks": []}
+
+
+@mock.get("/dubbarr/api/peer/hello")
+def d_hello():
+    return {"app": "dubbarr", "version": "9.9-test"}
+
+
+@mock.get("/dubbarr/api/peer/files")
+def d_files(app: str, item_id: int):
+    return {"files": {str(100 + n): {"status": "ok", "label": "English ✓", "class": "ok",
+                                     "audio": D["audio"].get(100 + n, ["eng"]), "nodub": (100 + n) in D["nodub"]}
+                      for n in eps}}
+
+
+@mock.get("/dubbarr/api/peer/nodub")
+def d_nodub(app: str):
+    return {"files": [{"item_id": 1, "file_id": f} for f in D["nodub"]]}
+
+
+@mock.post("/dubbarr/api/peer/lock")
+def d_lock(body: dict):
+    D["locks"].append(body["key"])
+    from fastapi.responses import JSONResponse as _J
+    return _J({"ok": False}, 409) if body["key"] in D["busy"] else {"ok": True}
+
+
+@mock.post("/dubbarr/api/peer/unlock")
+def d_unlock(body: dict):
+    return {"ok": True}
+
+
 PORT = 18990
 threading.Thread(target=lambda: uvicorn.run(mock, host="127.0.0.1", port=PORT, log_level="error"), daemon=True).start()
 time.sleep(1.5)
@@ -427,6 +460,67 @@ with TestClient(app, base_url="http://localhost") as c:
     page = c.get("/series").text
     check('class="report"' in page and "Out of sync" in page and "Check<br>All" in page,
           "library shows the report tiles and a Check All button")
+
+with TestClient(app, base_url="http://localhost") as c:
+    c.get("/login")
+    csrf = c.cookies.get("subarr_csrf")
+    c.post("/login", data={"csrf": csrf, "username": "me", "password": "password123"})
+    H = {"X-CSRF-Token": csrf}
+    from app import peer
+    # ---- connecting
+    r = c.post("/api/settings/test/dubbarr", headers=H, json={"url": f"http://127.0.0.1:{PORT}/dubbarr", "api_key": "dk"})
+    check(r.json().get("version") == "9.9-test", "Dubbarr connection test")
+    r = c.post("/api/settings/test/dubbarr", headers=H, json={"url": f"http://127.0.0.1:{PORT}/bazarr", "api_key": "dk"})
+    check(r.status_code == 400, f"a wrong address is reported: {r.json().get('error')}")
+    c.post("/api/settings", headers=H, json={"dubbarr_url": f"http://127.0.0.1:{PORT}/dubbarr", "dubbarr_api_key": "dk"})
+    key = settings.get("api_key")
+    check(c.get("/api/peer/hello", headers={"X-Api-Key": key}).json().get("app") == "subarr",
+          "Subarr answers Dubbarr's hello (with its API key)")
+    check(TestClient(app).get("/api/peer/hello").status_code in (401, 303), "...and not without it")
+
+    # ---- each shows the other's status
+    page = c.get("/item/sonarr/1").text
+    check("Dub: English ✓" in page and "Open in Dubbarr" in page, "episode page shows Dubbarr's dub status and a link")
+    pf = c.get("/api/peer/files?app=sonarr&item_id=1", headers={"X-Api-Key": key}).json()
+    check(pf["files"]["101"]["label"] and pf["url"] == "/item/sonarr/1", "Dubbarr can read Subarr's subtitle status")
+
+    # ---- Dubbarr's ears beat the tags: it says E06's audio is Japanese, so the check runs in timing mode
+    D["audio"][106] = ["jpn"]
+    c.post("/api/files/check", headers=H, json={"app": "sonarr", "ids": [101]})
+    D["audio"][101] = ["jpn"]
+    c.post("/api/files/check", headers=H, json={"app": "sonarr", "ids": [101]})
+    drain()
+    v1 = db.jload(fstat(1)["verdict"], {})
+    check(v1.get("mode") == "timing", f"audio Dubbarr heard as Japanese is checked in timing mode -> {v1.get('mode')}")
+    D["audio"].pop(101)
+
+    # ---- no dub: Subarr looks after it even though the show isn't monitored (acts, not report-only)
+    D["nodub"] = [101]
+    engine.job_full_scan()
+    drain()
+    f1 = fstat(1)
+    check(f1["status"] == "fixed", f"no-dub E01 fixed although unmonitored -> {f1['status']}: {f1['detail']}")
+
+    # ---- taking turns on a video
+    k = peer.key("sonarr", 105)
+    r = c.post("/api/peer/lock", headers={"X-Api-Key": key}, json={"key": k, "owner": "dubbarr"})
+    check(r.status_code == 200, "Dubbarr can take a file")
+    check(not peer.take(k, "subarr"), "...then Subarr can't rewrite it")
+    check(c.post("/api/peer/lock", headers={"X-Api-Key": key}, json={"key": k, "owner": "other"}).status_code == 409,
+          "...and nobody else gets it")
+    c.post("/api/peer/unlock", headers={"X-Api-Key": key}, json={"key": k, "owner": "dubbarr"})
+    check(peer.take(k, "subarr"), "after unlock Subarr can")
+    peer.release(k, "subarr")
+    D["busy"].add(peer.key("sonarr", 106))
+    try:
+        with peer.file_lock("sonarr", 106, wait=0):
+            got = True
+    except peer.Busy:
+        got = False
+    check(not got and peer.key("sonarr", 106) in D["locks"], "Subarr asks Dubbarr first, and waits while it's busy")
+    with peer.file_lock("sonarr", 105, wait=0):
+        held = not peer.take(peer.key("sonarr", 105), "dubbarr")
+    check(held, "while Subarr rewrites a video, Dubbarr is told no")
 
 shutil.rmtree(MEDIA, ignore_errors=True)
 shutil.rmtree(CFG, ignore_errors=True)

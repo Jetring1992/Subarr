@@ -61,6 +61,18 @@ Settings → Sonarr / Radarr / **Bazarr**: add Bazarr's URL and API key (Bazarr 
 
 The first (bad) subtitle is kept, so **Restore original** works as usual. Downloads are capped per day (20 by default, OpenSubtitles' free limit). When the cap is reached, files show *Waiting for Bazarr* and continue the next day. Subarr and Bazarr must see the same files; Bazarr's *System → Status* page shows root folders it can't reach.
 
+## Dubbarr (optional)
+
+[Dubbarr](https://github.com/Jetring1992/Dubbarr) makes sure files have audio in your language. Connect the two (Settings → **Dubbarr** here, Settings → **Subarr** there: each takes the other's URL and API key) and:
+
+- **Each shows the other's status** on episode pages ("Dub: English ✓" here, "Subs: In sync" there) with a link across.
+- **Subarr uses what Dubbarr heard.** Dubbarr listens to audio tracks to find out what language they really are. Subarr trusts that over the tags, so it checks against, and generates from, the right track.
+- **No dub? Subtitles first.** Files Dubbarr finds without audio in your language rely on their subtitles, so Subarr checks those first, and fixes or generates as usual even if the show isn't monitored here (Settings → *Look after files with no dub*).
+- **They take turns.** Both can rewrite a video (Dubbarr strips extra tracks, Subarr strips a bad embedded subtitle), so before either does, it asks the other. If the other is busy with that file, it waits.
+- **Files Dubbarr is replacing** are skipped until the new file arrives.
+
+Either app works fine without the other.
+
 ## What gets written
 
 | Situation | Result |

@@ -12,7 +12,8 @@ import threading
 import time
 from datetime import datetime
 
-from . import arr, asr, bazarr, db, generate, languages, media, notify, pathfind, plex, settings, subs, sync, vocab, writer
+from . import (arr, asr, bazarr, db, generate, languages, media, notify, pathfind, peer, plex, settings, subs, sync,
+               vocab, writer)
 
 log = logging.getLogger("subarr.engine")
 DAY = 86400
@@ -70,6 +71,7 @@ class Engine:
         self.started = False
         self.next_full_scan = 0
         self.paused = False
+        self.nodub = {}   # app -> {file_id}: Dubbarr found no audio in your language: subtitles matter most here
 
     # ------------------------------------------------------------- queue
     def start(self):
@@ -160,11 +162,42 @@ class Engine:
     def job_full_scan(self):
         for app in arr.configured_apps():
             self.sync_library(app)
+            self.look_after_nodub(app)
             for it in db.q("SELECT item_id FROM items WHERE app=? AND enabled=1 ORDER BY sort_title", (app,)):
                 try:
                     self.sync_files(app, it["item_id"])
                 except arr.ArrError as e:
                     log.warning("sync of %s %s failed: %s", app, it["item_id"], e)
+
+    def look_after_nodub(self, app):
+        """Files Dubbarr found with no audio in your language rely on their subtitles: check those first,
+        monitored or not (setting: dubbarr_nodub)."""
+        if not (peer.configured() and settings.get("dubbarr_nodub")):
+            self.nodub[app] = set()
+            return
+        data = peer.get_json("/api/peer/nodub", {}, app=app)
+        rows = data.get("files") or [] if isinstance(data, dict) else []
+        self.nodub[app] = {int(r["file_id"]) for r in rows if r.get("file_id")}
+        by_item = {}
+        for r in rows:
+            if r.get("file_id") and r.get("item_id"):
+                by_item.setdefault(int(r["item_id"]), set()).add(int(r["file_id"]))
+        for item_id, fids in by_item.items():
+            if not db.q1("SELECT 1 FROM items WHERE app=? AND item_id=?", (app, item_id)):
+                continue
+            try:
+                self.sync_files(app, item_id)
+            except arr.ArrError:
+                continue
+            for fid in fids:
+                row = db.q1("SELECT * FROM files WHERE app=? AND file_id=?", (app, fid))
+                if not row or row["status"] in ("ignored", "gen_queued", "bazarr_queued", "bazarr_wait"):
+                    continue
+                sig = local_sig(settings.map_path(row["path"]))
+                only_reported = "Not monitored, so nothing was changed" in (row["detail"] or "") or \
+                    (row["status"] == "missing" and settings.get("auto_generate_missing"))
+                if sig and (row["status"] == "unchecked" or row["sig"] != sig or only_reported):
+                    self.enqueue("check_once", app, fid)
 
     def sync_library(self, app):
         c = arr.client(app)
@@ -269,9 +302,22 @@ class Engine:
         db.x(f"UPDATE files SET {cols} WHERE app=? AND file_id=?", (*kw.values(), app, file_id))
 
     # ------------------------------------------------------------- choosing what to check
-    def choose(self, local):
+    @staticmethod
+    def dub_info(app, f):
+        """What Dubbarr knows about this file (status, what each audio track really is), or {}."""
+        if not peer.configured():
+            return {}
+        return peer.files(app, f["item_id"]).get(int(f["file_id"])) or {}
+
+    def choose(self, local, dub=None):
         """Find the subtitle to check and the audio to check it against."""
         info = media.probe(local)
+        if info and dub and isinstance(dub.get("audio"), list) and len(dub["audio"]) == len(info["audio"]):
+            # Dubbarr listened to the tracks: trust that over the tags (mislabeled / untagged audio)
+            for a, code in zip(info["audio"], dub["audio"]):
+                code = languages.canonical(code or "")
+                if languages.known(code):
+                    a["lang"] = code
         if not info:
             return None, "Couldn't read the file with ffprobe."
         target = languages.primary()
@@ -316,14 +362,20 @@ class Engine:
         if not item.get("enabled") and not (manual or forced):
             return  # unmonitored since it was queued
         # unmonitored: check and report only (Check All / Check button); Fix and Generate still act
-        report = not item.get("enabled") and not manual
+        dub = self.dub_info(app, f)
+        if dub.get("status") == "replacing":
+            self._set(app, file_id, status="unchecked", detail="Dubbarr is replacing this file; the new one is "
+                                                              "checked when it arrives.")
+            return self.refresh_item(app, f["item_id"])
+        care = settings.get("dubbarr_nodub") and (dub.get("nodub") or file_id in self.nodub.get(app, set()))
+        report = not item.get("enabled") and not manual and not care
         name = f"{item.get('title', '?')} {f['label'] if app == 'sonarr' else ''}".strip()
         local = settings.map_path(f["path"])
         sig = local_sig(local)
         if sig is None:
             self._set(app, file_id, status="error", detail=self._missing_file_msg(f["path"]))
             return self.refresh_item(app, f["item_id"])
-        ch, err = self.choose(local)
+        ch, err = self.choose(local, dub)
         if err:
             self._set(app, file_id, status="error", detail=err, sig=sig, last_check=now())
             return self.refresh_item(app, f["item_id"])
@@ -560,7 +612,7 @@ class Engine:
 
         if media_id is None:
             return give_up("Subarr doesn't know this episode's Sonarr ID yet; sync the library")
-        ch, err = self.choose(local)
+        ch, err = self.choose(local, self.dub_info(app, f))
         if err:
             return give_up(err)
         src = ch["source"]
@@ -705,7 +757,7 @@ class Engine:
         item = db.q1("SELECT * FROM items WHERE app=? AND item_id=?", (app, f["item_id"])) or {}
         name = f"{item.get('title', '?')} {f['label'] if app == 'sonarr' else ''}".strip()
         local = settings.map_path(f["path"])
-        ch, err = self.choose(local)
+        ch, err = self.choose(local, self.dub_info(app, f))
         if err:
             self._set(app, file_id, status="error", detail=err)
             return self.refresh_item(app, f["item_id"])

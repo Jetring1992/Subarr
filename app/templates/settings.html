@@ -24,6 +24,11 @@
   {{ inp('bazarr_url', 'URL', ph='http://bazarr:6767') }}
   {{ inp('bazarr_api_key', 'API key', 'password', 'Bazarr → Settings → General → Security.') }}
   <button type="button" class="btn sm" data-test="bazarr">Test</button>
+  <h2 style="margin-top:18px">Dubbarr</h2>
+  <p class="sub">Optional. Subarr uses what Dubbarr heard on each audio track, shows each episode's dub status, and the two take turns when both want to rewrite the same video. In Dubbarr, add this Subarr's URL and API key (shown under Webhooks below).</p>
+  {{ inp('dubbarr_url', 'URL', ph='http://dubbarr:6363') }}
+  {{ inp('dubbarr_api_key', 'API key', 'password', 'Dubbarr → Settings → Security.') }}
+  <button type="button" class="btn sm" data-test="dubbarr">Test</button>
   <label class="field" style="margin-top:12px">Path mappings (one per line: path in Sonarr=path in Subarr)
     <textarea class="input" name="path_mappings" placeholder="/tv=/media/tv">{{ s.path_mappings }}</textarea></label>
 </div>
@@ -38,6 +43,7 @@
   {{ tog('bazarr_replace', 'Ask Bazarr for a better subtitle first', "Before generating, try Bazarr's other subtitles for the file, checking each one. A bad one Bazarr downloaded is blacklisted there so it never comes back.") }}
   {{ inp('bazarr_candidates', 'Bazarr downloads to try per file', 'number') }}
   {{ inp('bazarr_daily_limit', 'Bazarr downloads per day (all files)', 'number', 'Subtitle sites limit free accounts (OpenSubtitles: about 20 a day). When the limit is reached, Subarr waits until tomorrow.') }}
+  {{ tog('dubbarr_nodub', 'Look after files with no dub (needs Dubbarr)', "When Dubbarr finds a file without audio in your language, its subtitles are all you have: Subarr checks it first and fixes or generates as usual, even if the show isn't monitored here.") }}
   {{ tog('auto_generate_missing', 'Generate subtitles for files that have none', 'Uses the full Whisper model on the whole file. Slow on a CPU: consider setting a Schedule.') }}
   {{ tog('assume_untagged_sidecar', 'Treat subtitle files with no language in the name as your language') }}
   {{ tog('trust_disc_subs', 'Trust disc subtitles (PGS / VobSub)', "Picture subtitles from Blu-ray/DVD count as good unless the quick timing check shows they're clearly off. Off: they go to Needs review.") }}
@@ -83,6 +89,7 @@
   <p class="sub">In Sonarr/Radarr: Settings → Connect → + → Webhook. Tick <b>On Import</b> and <b>On Upgrade</b>. New files are then checked within seconds.</p>
   <label class="field">Sonarr webhook URL<input class="input mono" readonly value="{{ base_url }}/api/webhook/sonarr?apikey={{ s.api_key }}"></label>
   <label class="field">Radarr webhook URL<input class="input mono" readonly value="{{ base_url }}/api/webhook/radarr?apikey={{ s.api_key }}"></label>
+  <label class="field">Subarr's API key (for Dubbarr)<input class="input mono" readonly value="{{ s.api_key }}"></label>
   <button type="button" class="btn sm" id="regen-key">New API key</button>
 </div>
 

@@ -259,3 +259,8 @@ a.rtile:hover{border-color:var(--line2);background:#1d2127}
 .rtile.r-ok b{color:#5fd3a5}.rtile.r-miss b{color:#f2994a}.rtile.r-rev b{color:#e9c46a}.rtile.r-rep b{color:#7ab8f5}
 .rtile.r-off b,.rtile.r-total b{color:#aeb4bc}
 .rtile.r-total{background:transparent}
+
+.dubchip{display:inline-block;margin-top:5px;font-size:11px;padding:2px 7px;border-radius:6px;border:1px solid var(--line2);color:var(--muted);white-space:nowrap}
+.dubchip.d-ok{color:#5fd3a5;border-color:#1f4a3b}.dubchip.d-miss{color:#f2994a;border-color:#4a3320}
+.dubchip.d-wait,.dubchip.d-rep{color:#7ab8f5;border-color:#203a55}.dubchip.d-rev{color:#e9c46a;border-color:#4a4120}
+a.chip{text-decoration:none}

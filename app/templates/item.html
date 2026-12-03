@@ -38,7 +38,7 @@
           {% else %}<button class="btn pri" data-post="/api/items/enable" data-body='{"app":"{{ app_name }}","ids":[{{ item.item_id }}]}'><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg> Monitor this</button>{% endif %}
         </div>
       </div>
-      <div class="chips">{% if item.year %}<span class="chip">{{ item.year }}</span>{% endif %}{% if item.m.network %}<span class="chip">{{ item.m.network }}</span>{% endif %}{% if item.m.original_language %}<span class="chip">Original: {{ item.m.original_language }}</span>{% endif %}<span class="chip b">Checking {{ target }} subtitles</span></div>
+      <div class="chips">{% if item.year %}<span class="chip">{{ item.year }}</span>{% endif %}{% if item.m.network %}<span class="chip">{{ item.m.network }}</span>{% endif %}{% if item.m.original_language %}<span class="chip">Original: {{ item.m.original_language }}</span>{% endif %}<span class="chip b">Checking {{ target }} subtitles</span>{% if dubbarr_link %}<a class="chip" href="{{ dubbarr_link }}" target="_blank" rel="noopener">Open in Dubbarr ↗</a>{% endif %}</div>
       <div>{{ summary(s) }}</div>
       {% if item.m.overview %}<p class="hero-overview">{{ item.m.overview }}</p>{% endif %}
     </div>
@@ -58,7 +58,8 @@
     {% for f in files %}
     <tr>
       {% if app_name == 'sonarr' %}<td class="mono">{{ f.label }}</td>{% endif %}
-      <td>{{ badge(f.status) }}{% if f.last_check %}<div class="sub">{{ f.last_check|ago }}</div>{% endif %}</td>
+      <td>{{ badge(f.status) }}{% if f.last_check %}<div class="sub">{{ f.last_check|ago }}</div>{% endif %}
+        {% if f.dub.label %}<div class="dubchip d-{{ f.dub.class or 'off' }}" title="Dubbarr: {{ f.dub.detail or f.dub.label }}">Dub: {{ f.dub.label }}</div>{% endif %}</td>
       <td style="max-width:640px">
         <div>{{ f.detail or '' }}</div>
         {% if f.src.kind == 'sidecar' %}<div class="sub">File: {{ f.src.path|basename }}</div>
