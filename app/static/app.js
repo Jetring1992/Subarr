@@ -116,6 +116,24 @@
   }, true);
   window.addEventListener("scroll", () => $$("details.regen[open]").forEach((o) => { o.open = false; }), { passive: true });
 
+  // ---------------------------------------------------------- copy buttons (work on plain http too)
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-copy]");
+    if (!b) return;
+    const input = b.dataset.copy ? $(b.dataset.copy) : b.parentElement.querySelector("input");
+    if (!input) return;
+    let done = false;
+    try {
+      if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(input.value); done = true; }
+    } catch (err) { done = false; }
+    if (!done) {  // http://192.168.x.x isn't a "secure context": fall back to the old way
+      input.focus(); input.select();
+      try { done = document.execCommand("copy"); } catch (err) { done = false; }
+      window.getSelection && window.getSelection().removeAllRanges();
+    }
+    toast(done ? "Copied" : "Couldn't copy: select it and press Ctrl+C", !done);
+  });
+
   // ---------------------------------------------------------- per-show word list
   const sw = $("#save-words");
   if (sw) sw.addEventListener("click", async () => {
@@ -148,8 +166,9 @@
       try { const j = await api("/api/settings/test/" + a, { url: d[a + "_url"], api_key: d[a + "_api_key"] }); toast("Connected to " + a + " v" + j.version); }
       catch (err) { toast(err.message, true); }
     }));
-    $("#regen-key").addEventListener("click", async () => {
-      if (!confirm("Make a new API key? The webhook URLs in Sonarr/Radarr must be updated.")) return;
+    const rk = $("#regen-key");
+    if (rk) rk.addEventListener("click", async () => {
+      if (!confirm("Make a new API key? The old one stops working: update the webhook URLs in Sonarr/Radarr and the key in Dubbarr.")) return;
       try { await api("/api/settings/regenerate-key"); location.reload(); } catch (err) { toast(err.message, true); }
     });
     $("#test-notify").addEventListener("click", async () => {

@@ -7,26 +7,34 @@
 {% macro inp(key, label, type='text', help='', ph='') -%}
 <label class="field">{{ label }}<input class="input" type="{{ type }}" name="{{ key }}" value="{{ s[key] if s[key] is not none }}" placeholder="{{ ph }}" {{ 'step=any' if type == 'number' }} {{ 'disabled title="Set by environment variable"' if s[key ~ '_from_env'] }}>{% if help %}<small>{{ help }}</small>{% endif %}</label>
 {%- endmacro %}
+{% macro copyfield(label, value) -%}
+<div class="field">{{ label }}
+  <div class="keyrow">
+    <input class="input mono" readonly value="{{ value }}" aria-label="{{ label }}">
+    <button type="button" class="iconbtn" data-copy title="Copy" aria-label="Copy {{ label }}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button>
+  </div>
+</div>
+{%- endmacro %}
 {% block content %}
 <div class="bar"><h1>Settings</h1><div class="right"><button class="btn pri" id="save-settings">Save</button></div></div>
 {% if welcome %}<div class="flash">Welcome! Connect Sonarr and/or Radarr below, then press Save. Subarr starts in dry-run mode: it checks your library and shows what it would do without changing anything.</div>{% endif %}
 <form id="settings" class="grid2">
 
 <div class="card pad"><h2>Sonarr</h2>
-  {{ inp('sonarr_url', 'URL', ph='http://sonarr:8989') }}
+  {{ inp('sonarr_url', 'URL', ph='http://192.168.1.10:8989') }}
   {{ inp('sonarr_api_key', 'API key', 'password') }}
   <button type="button" class="btn sm" data-test="sonarr">Test</button>
   <h2 style="margin-top:18px">Radarr</h2>
-  {{ inp('radarr_url', 'URL', ph='http://radarr:7878') }}
+  {{ inp('radarr_url', 'URL', ph='http://192.168.1.10:7878') }}
   {{ inp('radarr_api_key', 'API key', 'password') }}
   <button type="button" class="btn sm" data-test="radarr">Test</button>
   <h2 style="margin-top:18px">Bazarr</h2>
-  {{ inp('bazarr_url', 'URL', ph='http://bazarr:6767') }}
+  {{ inp('bazarr_url', 'URL', ph='http://192.168.1.10:6767') }}
   {{ inp('bazarr_api_key', 'API key', 'password', 'Bazarr → Settings → General → Security.') }}
   <button type="button" class="btn sm" data-test="bazarr">Test</button>
   <h2 style="margin-top:18px">Dubbarr</h2>
-  <p class="sub">Optional. Subarr uses what Dubbarr heard on each audio track, shows each episode's dub status, and the two take turns when both want to rewrite the same video. In Dubbarr, add this Subarr's URL and API key (shown under Webhooks below).</p>
-  {{ inp('dubbarr_url', 'URL', ph='http://dubbarr:6363') }}
+  <p class="sub">Optional. Subarr uses what Dubbarr heard on each audio track, shows each episode's dub status, and the two take turns when both want to rewrite the same video. In Dubbarr, add this Subarr's URL (port 6464) and its API key (Security, below).</p>
+  {{ inp('dubbarr_url', 'URL', help='Dubbarr runs on port 6363 unless you changed it.', ph='http://192.168.1.10:6363') }}
   {{ inp('dubbarr_api_key', 'API key', 'password', 'Dubbarr → Settings → Security.') }}
   <button type="button" class="btn sm" data-test="dubbarr">Test</button>
   <label class="field" style="margin-top:12px">Path mappings (one per line: path in Sonarr=path in Subarr)
@@ -88,17 +96,15 @@
 
 <div class="card pad"><h2>Connect Sonarr/Radarr webhooks</h2>
   <p class="sub">In Sonarr/Radarr: Settings → Connect → + → Webhook. Tick <b>On Import</b> and <b>On Upgrade</b>. New files are then checked within seconds.</p>
-  <label class="field">Sonarr webhook URL<input class="input mono" readonly value="{{ base_url }}/api/webhook/sonarr?apikey={{ s.api_key }}"></label>
-  <label class="field">Radarr webhook URL<input class="input mono" readonly value="{{ base_url }}/api/webhook/radarr?apikey={{ s.api_key }}"></label>
-  <label class="field">Subarr's API key (for Dubbarr)<input class="input mono" readonly value="{{ s.api_key }}"></label>
-  <button type="button" class="btn sm" id="regen-key">New API key</button>
+  {{ copyfield('Sonarr webhook URL', base_url ~ '/api/webhook/sonarr?apikey=' ~ s.api_key) }}
+  {{ copyfield('Radarr webhook URL', base_url ~ '/api/webhook/radarr?apikey=' ~ s.api_key) }}
 </div>
 
 <div class="card pad"><h2>Plex / Jellyfin (optional)</h2>
   <p class="sub">So new subtitles show up right away instead of at the next library scan.</p>
-  {{ inp('plex_url', 'Plex URL', ph='http://plex:32400') }}
+  {{ inp('plex_url', 'Plex URL', ph='http://192.168.1.10:32400') }}
   {{ inp('plex_token', 'Plex token', 'password') }}
-  {{ inp('jellyfin_url', 'Jellyfin URL', ph='http://jellyfin:8096') }}
+  {{ inp('jellyfin_url', 'Jellyfin URL', ph='http://192.168.1.10:8096') }}
   {{ inp('jellyfin_api_key', 'Jellyfin API key', 'password') }}
   <label class="field">Media server path mappings (path in Sonarr=path in Plex/Jellyfin)
     <textarea class="input" name="plex_path_mappings" placeholder="/tv=/data/tv">{{ s.plex_path_mappings }}</textarea></label>
@@ -118,6 +124,13 @@
     <select class="input" name="auth_method">{% for v, n in (('forms','Forms (login page)'),('basic','Basic (browser popup)'),('external','External (reverse proxy handles it)')) %}<option value="{{ v }}" {{ 'selected' if s.auth_method == v }}>{{ n }}</option>{% endfor %}</select></label>
   <label class="field">Authentication required
     <select class="input" name="auth_required">{% for v, n in (('enabled','Enabled'),('disabled_for_local','Disabled for local addresses')) %}<option value="{{ v }}" {{ 'selected' if s.auth_required == v }}>{{ n }}</option>{% endfor %}</select></label>
+  <div class="field">API key <small>For Dubbarr, scripts and the webhooks above.{% if s.api_key_from_env %} Set by SUBARR_API_KEY.{% endif %}</small>
+    <div class="keyrow">
+      <input class="input mono" id="api-key" readonly value="{{ s.api_key }}" aria-label="API key">
+      <button type="button" class="iconbtn" data-copy="#api-key" title="Copy" aria-label="Copy API key"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button>
+      {% if not s.api_key_from_env %}<button type="button" class="iconbtn danger" id="regen-key" title="Regenerate" aria-label="Regenerate API key"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg></button>{% endif %}
+    </div>
+  </div>
   <h2 style="margin-top:14px">Change login</h2>
   <label class="field">Username<input class="input" id="cred-user" value="{{ username }}" autocomplete="username"></label>
   <label class="field">New password<input class="input" id="cred-pass" type="password" autocomplete="new-password"></label>

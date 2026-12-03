@@ -264,3 +264,10 @@ a.rtile:hover{border-color:var(--line2);background:#1d2127}
 .dubchip.d-ok{color:#5fd3a5;border-color:#1f4a3b}.dubchip.d-miss{color:#f2994a;border-color:#4a3320}
 .dubchip.d-wait,.dubchip.d-rep{color:#7ab8f5;border-color:#203a55}.dubchip.d-rev{color:#e9c46a;border-color:#4a4120}
 a.chip{text-decoration:none}
+
+.keyrow{display:flex;gap:6px;align-items:stretch;margin-top:4px}
+.keyrow .input{flex:1;min-width:0}
+.iconbtn{display:inline-flex;align-items:center;justify-content:center;width:40px;border-radius:8px;border:1px solid var(--line2);background:#1d2127;color:#cfd4da;cursor:pointer}
+.iconbtn:hover{background:#262b33;color:#fff}
+.iconbtn.danger:hover{color:#f08a8a;border-color:#5a2a2a}
+.iconbtn:focus-visible{outline:2px solid #7fd8c0;outline-offset:1px}
