@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <Container version="2">
-  <Name>Subarr</Name>
+  <Name>Subarr-GPU</Name>
   <Repository>ghcr.io/jetring1992/subarr:cuda</Repository>
   <Registry>https://github.com/Jetring1992/subarr/pkgs/container/subarr</Registry>
   <Network>bridge</Network>
@@ -8,6 +8,7 @@
   <Support>https://github.com/Jetring1992/subarr/issues</Support>
   <Project>https://github.com/Jetring1992/subarr</Project>
   <Overview>Checks whether the subtitles in your Sonarr and Radarr library are in sync with the audio, re-times the ones that aren't (constant offset, framerate drift, or a different cut), and generates new subtitles with Whisper (running locally) when a file has none or its subtitle can't be fixed. Every change keeps the original with a Restore button. Works alongside Bazarr. Starts in dry-run mode. This is the NVIDIA GPU version: it needs the Nvidia Driver plugin, and includes the large-v3-turbo model for generating.</Overview>
+  <Requires>The Nvidia Driver plugin (Apps → Nvidia Driver) and an NVIDIA GPU. Without one, install the plain Subarr instead.</Requires>
   <Category>MediaApp:Video Tools:</Category>
   <WebUI>http://[IP]:[PORT:6464]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/Jetring1992/subarr/main/unraid/subarr-cuda.xml</TemplateURL>

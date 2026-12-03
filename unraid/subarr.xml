@@ -7,7 +7,7 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/Jetring1992/subarr/issues</Support>
   <Project>https://github.com/Jetring1992/subarr</Project>
-  <Overview>Checks whether the subtitles in your Sonarr and Radarr library are in sync with the audio, re-times the ones that aren't (constant offset, framerate drift, or a different cut), and generates new subtitles with Whisper (running locally) when a file has none or its subtitle can't be fixed. Every change keeps the original with a Restore button. Works alongside Bazarr. Starts in dry-run mode. For an NVIDIA GPU use the :cuda tag and add --runtime=nvidia.</Overview>
+  <Overview>Checks whether the subtitles in your Sonarr and Radarr library are in sync with the audio, re-times the ones that aren't (constant offset, framerate drift, or a different cut), and generates new subtitles with Whisper (running locally) when a file has none or its subtitle can't be fixed. Every change keeps the original with a Restore button. Works alongside Bazarr. Starts in dry-run mode. For an NVIDIA GPU, install Subarr-GPU instead.</Overview>
   <Category>MediaApp:Video Tools:</Category>
   <WebUI>http://[IP]:[PORT:6464]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/Jetring1992/subarr/main/unraid/subarr.xml</TemplateURL>

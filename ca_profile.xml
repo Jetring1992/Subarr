@@ -1,0 +1,5 @@
+<?xml version="1.0"?>
+<CommunityApplications>
+  <Profile>Subarr checks whether the subtitles in your Sonarr and Radarr library are actually in sync with the audio, by listening with Whisper (running locally). It re-times subtitles that are off (a constant offset, framerate drift, or a different cut), asks Bazarr for a better one when a subtitle can't be fixed, and generates new subtitles when nothing else works. Blu-ray PGS subtitles are timing-checked too. Every change keeps the original with a Restore button, and it starts in dry-run mode. Two versions: Subarr (CPU) and Subarr-GPU (NVIDIA, needs the Nvidia Driver plugin). Works alongside Bazarr and Dubbarr. Report bugs and ask for help on GitHub issues.</Profile>
+  <Icon>https://raw.githubusercontent.com/Jetring1992/subarr/main/unraid/subarr.png</Icon>
+</CommunityApplications>
