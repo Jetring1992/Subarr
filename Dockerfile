@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 # Whisper model baked into the image so it works without internet. Others download once on first use.
 ARG WHISPER_MODEL=small
