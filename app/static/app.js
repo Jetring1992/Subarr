@@ -77,6 +77,8 @@
     if (b.dataset.bulk) {
       path = b.dataset.bulk;
       data = { app: $("#selbar").dataset.app, ids: $$(".sel:checked").map((c) => +c.value) };
+      if (!data.ids.length) { toast("Select some first", true); return; }
+      if (b.dataset.extra) { try { Object.assign(data, JSON.parse(b.dataset.extra)); } catch (err) { /* ignore */ } }
     } else if (b.dataset.body) {
       try { data = JSON.parse(b.dataset.body); } catch (err) { data = {}; }
     }

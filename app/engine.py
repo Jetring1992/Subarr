@@ -384,7 +384,7 @@ class Engine:
         if not src:
             self._set(app, file_id, status="missing", detail=f"No {lname} subtitle.", source=None, verdict=None,
                       sig=sig, last_check=now())
-            if (settings.get("auto_generate_missing") and not report) or manual:
+            if settings.get("auto_generate_missing") and not report and not manual:
                 self.replace(app, file_id, name, f"no {lname} subtitle", manual, missing=True)
             return self.refresh_item(app, f["item_id"])
         if src["kind"] == "image":
@@ -484,9 +484,10 @@ class Engine:
             auto = self.will_replace()
             msg = v["detail"] + (" Not monitored, so nothing was changed: press Generate to replace it." if report else
                                  " Dry run: would replace it." if dry else
-                                 " A replacement is queued." if auto or manual else " Use Generate to make a new one.")
+                                 " A replacement is queued." if auto and not manual else
+                                 " Use Generate to make a new one.")
             self._set(app, file_id, status="bad", detail=msg, **store)
-            if (auto or manual) and not dry:
+            if auto and not manual and not dry:
                 self.replace(app, file_id, name, "the subtitle can't be fixed", manual)
         else:
             self._set(app, file_id, status="review", detail=v["detail"], **store)
@@ -502,7 +503,7 @@ class Engine:
         vv = sync.verify(self.clip_fn(local, src["audio_n"]), new, src["lang"], src.get("audio_lang"), duration, cfg())
         if vv["kind"] != "in_sync":
             msg = f"{v['detail']} Re-timing didn't check out ({vv['detail']})"
-            if self.will_replace() or manual:
+            if self.will_replace() and not manual:
                 self._set(app, file_id, status="bad", detail=msg + " A replacement is queued.")
                 self.replace(app, file_id, name, "re-timing failed", manual)
             else:

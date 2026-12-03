@@ -70,6 +70,14 @@
   <button class="btn sm pri" data-bulk="/api/items/enable">Monitor</button>
   <button class="btn sm" data-bulk="/api/items/disable">Unmonitor</button>
   <button class="btn sm" data-bulk="/api/items/check">Check all files again</button>
+  <button class="btn sm" data-bulk="/api/items/fix" data-confirm="Re-time every out-of-sync subtitle in the selected {{ 'shows' if app_name == 'sonarr' else 'movies' }}? Any that can't be re-timed move to Can't be fixed, where you can Generate." title="Re-time the out-of-sync files in the selection">Fix all</button>
+  {% if bazarr_on %}<button class="btn sm" data-bulk="/api/items/bazarr" data-confirm="Ask Bazarr for subtitles for every file in the selection that's missing one or can't be fixed? Each one Bazarr offers is checked by listening, and only one that's in sync (or can be re-timed) is kept." title="Bazarr's subtitles, each checked before it's kept">Try Bazarr</button>{% endif %}
+  <details class="tbmenu regen"><summary class="btn sm" title="Whisper makes new subtitles for files missing one or that can't be fixed">Generate all ▾</summary>
+    <div class="menu">
+      <button type="button" data-bulk="/api/items/generate" data-confirm="Generate new subtitles with Whisper for every file in the selection that's missing one or can't be fixed? (model: {{ default_model() }})"><b>Default</b> <span class="sub" style="display:inline">({{ default_model() }}, from Settings)</span><br><small>Your usual choice</small></button>
+      {% for m, why in REGEN_MODELS %}<button type="button" data-bulk="/api/items/generate" data-extra='{"model":"{{ m }}"}' data-confirm="Generate new subtitles with Whisper for every file in the selection that's missing one or can't be fixed? (model: {{ m }})"><b>{{ m }}</b><br><small>{{ why }}</small></button>{% endfor %}
+    </div>
+  </details>
 </div>
 
 {% if not items %}

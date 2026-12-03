@@ -5,7 +5,8 @@
 <button class="{{ cls }}" data-post="/api/files/check" data-body='{"app":"{{ app_name }}","ids":{{ g.all|tojson }}}' title="Check every file in {{ where }} again">Check all</button>
 {%- if g.fix %} <button class="{{ cls }} pri" data-post="/api/files/fix" data-body='{"app":"{{ app_name }}","ids":{{ g.fix|tojson }}}' data-confirm="Re-time the {{ g.fix|length }} out-of-sync subtitle(s) in {{ where }}?" title="Re-time the files that are out of sync">Fix all ({{ g.fix|length }})</button>{% endif %}
 {%- if g.regen %} {{ regenmenu(g.regen, '', 'Regenerate all (' ~ g.regen|length ~ ')', small) }}{% endif %}
-{%- if g.gen %} {{ modelmenu('/api/files/replace', g.gen, 'Generate all (' ~ g.gen|length ~ ')', small, 'Get new subtitles for the ' ~ g.gen|length ~ ' file(s) in ' ~ where ~ ' that are missing one or can\'t be fixed?' ~ (' Bazarr is asked first, then Whisper.' if bazarr_on else '') ~ ' On a CPU generating can take a while.') }}{% endif %}
+{%- if g.gen and bazarr_on %} <button class="{{ cls }}" data-post="/api/files/bazarr" data-body='{"app":"{{ app_name }}","ids":{{ g.gen|tojson }}}' data-confirm="Ask Bazarr for subtitles for the {{ g.gen|length }} file(s) in {{ where }} that are missing one or can't be fixed? Each one is checked by listening before it's kept." title="Bazarr's subtitles, each checked before it's kept">Try Bazarr all ({{ g.gen|length }})</button>{% endif %}
+{%- if g.gen %} {{ modelmenu('/api/files/generate', g.gen, 'Generate all (' ~ g.gen|length ~ ')', small, 'Generate new subtitles with Whisper for the ' ~ g.gen|length ~ ' file(s) in ' ~ where ~ ' that are missing one or can\'t be fixed? On a CPU this can take a while.') }}{% endif %}
 {%- endmacro %}
 {% macro modelmenu(url, ids, label, small, confirm, used='', with_default=True) -%}
 <details class="tbmenu regen"><summary class="btn{{ ' sm' if small }}" title="Pick the Whisper model">{{ label }} ▾</summary>
@@ -63,8 +64,8 @@
       <td style="max-width:640px">
         <div>{{ f.detail or '' }}</div>
         {% if f.src.kind == 'sidecar' %}<div class="sub">File: {{ f.src.path|basename }}</div>
-        {% elif f.src.kind == 'image' %}<div class="sub">Embedded picture track {{ f.src.n + 1 }}{% if f.src.title %} “{{ f.src.title }}”{% endif %} ({{ f.src.codec }})</div>
-        {% elif f.src.kind == 'embedded' %}<div class="sub">Embedded track {{ f.src.n + 1 }}{% if f.src.title %} “{{ f.src.title }}”{% endif %} ({{ f.src.codec }})</div>{% endif %}
+        {% elif f.src.kind == 'image' %}<div class="sub">Embedded picture track{% if f.src.n is number %} {{ f.src.n + 1 }}{% endif %}{% if f.src.title %} “{{ f.src.title }}”{% endif %} {% if f.src.codec %}({{ f.src.codec }}){% endif %}</div>
+        {% elif f.src.kind == 'embedded' %}<div class="sub">Embedded track{% if f.src.n is number %} {{ f.src.n + 1 }}{% endif %}{% if f.src.title %} “{{ f.src.title }}”{% endif %} ({{ f.src.codec }})</div>{% endif %}
         {% if f.src.written %}<div class="sub">Wrote: {{ f.src.written|basename }}{% if f.ours and f.model %} · made with the {{ f.model }} model{% endif %}</div>{% endif %}
         {% if f.v.windows %}
         <details data-key="spots-{{ f.file_id }}"><summary class="sub">Spots checked ({{ f.v.windows|selectattr('status','equalto','ok')|list|length }} of {{ f.v.windows|length }} usable, {{ f.v.mode }} mode)</summary>

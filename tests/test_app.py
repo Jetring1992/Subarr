@@ -522,6 +522,69 @@ with TestClient(app, base_url="http://localhost") as c:
         held = not peer.take(peer.key("sonarr", 105), "dubbarr")
     check(held, "while Subarr rewrites a video, Dubbarr is told no")
 
+with TestClient(app, base_url="http://localhost") as c:
+    c.get("/login")
+    csrf = c.cookies.get("subarr_csrf")
+    c.post("/login", data={"csrf": csrf, "username": "me", "password": "password123"})
+    H = {"X-CSRF-Token": csrf}
+    # ---- files checked by older versions (no track number saved) must not break the episode page
+    db.x("UPDATE files SET source=? WHERE app='sonarr' AND file_id=106", ('{"kind": "image", "codec": "hdmv_pgs_subtitle", "lang": "eng"}',))
+    db.x("UPDATE files SET source=? WHERE app='sonarr' AND file_id=105", ('{"kind": "embedded", "lang": "eng"}',))
+    r = c.get("/item/sonarr/1")
+    check(r.status_code == 200 and "Embedded picture track" in r.text, "episode page works with old saved results")
+
+    # ---- library selection: Fix all re-times the out-of-sync files of the selected shows
+    D["nodub"] = []          # (earlier: "no dub" makes Subarr act on its own; here we press the buttons)
+    engine.nodub["sonarr"] = set()
+    with open(stem[1] + ".en.srt", "w") as fh:
+        fh.write(ORIG2)                                   # 2.2 s late again
+    c.post("/api/library/check", headers=H, json={"app": "sonarr"})
+    drain()
+    check(fstat(1)["status"] == "out_of_sync", "E01 out of sync before Fix all")
+    page = c.get("/series").text
+    check("/api/items/fix" in page and "/api/items/generate" in page, "selection bar has Fix all and Generate all")
+    r = c.post("/api/items/fix", headers=H, json={"app": "sonarr", "ids": [1]})
+    check(r.json().get("queued", 0) >= 1, f"Fix all queued {r.json().get('queued')} file(s)")
+    drain()
+    check(fstat(1)["status"] == "fixed", f"Fix all re-timed E01 -> {fstat(1)['status']}")
+
+    # ---- a Fix that can't work stops at red (Can't be fixed): no automatic generating
+    with open(stem[1] + ".en.srt", "w") as fh:
+        fh.write(fixtures.srt([(s_, e_ + .3, t_) for s_, e_, t_ in other]))   # another episode's subtitle
+    c.post("/api/files/fix", headers=H, json={"app": "sonarr", "ids": [101]})
+    drain()
+    f1 = fstat(1)
+    check(f1["status"] == "bad" and "Use Generate" in (f1["detail"] or ""),
+          f"failed Fix -> Can't be fixed, waiting for you: {f1['status']}: {(f1['detail'] or '')[-60:]}")
+
+    # ---- Try Bazarr for the selection: nothing on Bazarr -> stays red, nothing generated
+    r = c.post("/api/items/bazarr", headers=H, json={"app": "sonarr", "ids": [1]})
+    check(r.json().get("queued", 0) >= 1, "Try Bazarr queued the red file(s)")
+    drain()
+    f1 = fstat(1)
+    check(f1["status"] == "bad" and "Bazarr had nothing better" in (f1["detail"] or ""),
+          f"nothing on Bazarr: stays Can't be fixed, nothing generated -> {f1['status']}")
+
+    # ---- then Generate all, with a chosen model
+    state.pop("model", None)
+    r = c.post("/api/items/generate", headers=H, json={"app": "sonarr", "ids": [1], "model": "large-v3"})
+    check(r.json().get("queued", 0) >= 1, "Generate all queued the red file(s)")
+    drain()
+    check(fstat(1)["status"] in ("generated", "fixed", "replaced") and state.get("model") == "large-v3",
+          f"generated with the chosen model -> {fstat(1)['status']}, model {state.get('model')}")
+
+    # ---- Try Bazarr with a good subtitle on Bazarr: downloaded, checked by listening, kept
+    with open(stem[1] + ".en.srt", "w") as fh:
+        fh.write(fixtures.srt([(s_, e_ + .3, t_) for s_, e_, t_ in other]))
+    c.post("/api/files/check", headers=H, json={"app": "sonarr", "ids": [101]})
+    drain()
+    BAZARR_CANDS[11] = [dict(BAZARR_CANDS[14][1], subtitle="good-11")]
+    c.post("/api/items/bazarr", headers=H, json={"app": "sonarr", "ids": [1]})
+    drain()
+    f1 = fstat(1)
+    check(f1["status"] == "replaced" and "in sync" in (f1["detail"] or "").lower(),
+          f"Try Bazarr: Bazarr's subtitle checked in sync and kept -> {f1['status']}")
+
 shutil.rmtree(MEDIA, ignore_errors=True)
 shutil.rmtree(CFG, ignore_errors=True)
 print("ALL PASSED" if ok else "SOME TESTS FAILED")

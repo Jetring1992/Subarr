@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from . import arr, asr, auth, bazarr, db, languages, notify, peer, settings, vocab
 from .engine import engine
 
-__version__ = "0.9.2"
+__version__ = "0.10.0"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -555,6 +555,34 @@ async def api_items(request: Request, action: str):
         for i in ids:
             engine.enqueue("sync_item", app_name, i)
         return {"ok": True}
+    if action in ("fix", "generate", "bazarr"):
+        # Fix all: re-time out-of-sync files. Generate all: files missing a subtitle or that can't be fixed
+        # (Bazarr first if connected, then Whisper with the chosen model).
+        if settings.get("dry_run"):
+            return JSONResponse({"error": "Dry run is on. Turn it off in Settings to let Subarr change files."}, 400)
+        model = str(data.get("model") or "")
+        if model and model not in asr.MODELS:
+            return JSONResponse({"error": "Unknown model."}, 400)
+        if action == "bazarr" and not bazarr.Bazarr().configured:
+            return JSONResponse({"error": "Connect Bazarr in Settings first."}, 400)
+        sts = RESYNC if action == "fix" else NEEDS_NEW
+        rows = db.q(f"SELECT f.file_id, f.status, f.label, i.title FROM files f JOIN items i ON i.app=f.app AND "
+                    f"i.item_id=f.item_id WHERE f.app=? AND f.item_id IN ({','.join('?' * len(ids))}) AND "
+                    f"f.status IN ({','.join('?' * len(sts))})", (app_name, *ids, *sts))
+        for r in rows:
+            if action == "fix":
+                engine.enqueue("fix_now", app_name, r["file_id"])
+            elif action == "bazarr":   # Bazarr's subtitles, each checked by listening; nothing good -> stays red
+                db.x("UPDATE files SET status='bazarr_queued', detail='Asking Bazarr for a better subtitle.' "
+                     "WHERE app=? AND file_id=?", (app_name, r["file_id"]))
+                engine.enqueue("bazarr_now", app_name, r["file_id"], False)
+            else:                      # Whisper, with the chosen model
+                db.x("UPDATE files SET status='gen_queued', detail=? WHERE app=? AND file_id=?",
+                     ("Queued for generation" + (f" with the {model} model." if model else "."), app_name, r["file_id"]))
+                engine.enqueue("generate_now", app_name, r["file_id"], model or None, False)
+        for i in ids:
+            engine.refresh_item(app_name, i)
+        return {"ok": True, "queued": len(rows)}
     return JSONResponse({"error": "unknown action"}, 400)
 
 
