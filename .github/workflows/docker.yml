@@ -4,9 +4,9 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths-ignore: ["docs/**", "**.md", ".github/ISSUE_TEMPLATE/**", ".github/dependabot.yml", ".github/workflows/wiki.yml", ".github/workflows/codeql.yml"]
+    paths-ignore: ["docs/**", "**.md", ".github/ISSUE_TEMPLATE/**", ".github/dependabot.yml", ".github/workflows/wiki.yml"]
   pull_request:
-    paths-ignore: ["docs/**", "**.md", ".github/ISSUE_TEMPLATE/**", ".github/dependabot.yml", ".github/workflows/wiki.yml", ".github/workflows/codeql.yml"]
+    paths-ignore: ["docs/**", "**.md", ".github/ISSUE_TEMPLATE/**", ".github/dependabot.yml", ".github/workflows/wiki.yml"]
   workflow_dispatch:
 
 permissions:

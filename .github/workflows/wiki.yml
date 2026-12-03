@@ -2,12 +2,14 @@ name: Wiki
 
 # Publishes docs/wiki (plus docs/INSTALL.md as the Installation page) to the GitHub wiki.
 # GitHub only creates the wiki's storage once its first page exists: open the Wiki tab,
-# press "Create the first page" and save it once. This workflow then replaces it.
+# press "Create the first page" and save it once. That fires this workflow (gollum), which then
+# replaces it. Edits made on the wiki directly are overwritten the same way: change docs/wiki instead.
 
 on:
   push:
     branches: [main]
     paths: ["docs/wiki/**", "docs/INSTALL.md", ".github/workflows/wiki.yml"]
+  gollum:
   workflow_dispatch:
 
 permissions:
