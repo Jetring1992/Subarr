@@ -151,7 +151,7 @@ class Engine:
                 if now() - float(settings.get("last_backup") or 0) > DAY:
                     db.backup()
                     settings.set("last_backup", now())
-                    writer.cleanup(int(settings.get("backup_days") or 30))
+                    writer.cleanup(int(settings.get("backup_days") or 30), int(settings.get("video_backup_days") or 7))
             except Exception:  # noqa: BLE001
                 log.exception("scheduler tick failed")
             time.sleep(60)
@@ -464,13 +464,7 @@ class Engine:
             return
         cid = writer.save(app, f["item_id"], file_id, "retime", path, new.dumps(), replace,
                           {"verdict": v["kind"], "detail": v["detail"]})
-        extra = ""
-        if src["kind"] == "embedded" and settings.get("remove_bad_embedded"):
-            try:
-                writer.remove_embedded(app, f["item_id"], file_id, local, src["n"])
-                extra = " The out-of-sync embedded track was removed."
-            except Exception as e:  # noqa: BLE001
-                extra = f" (The embedded track was kept: {e}.)"
+        extra = self.strip_if_bad(app, f, local, src, bad=True)
         msg = f"{v['detail']} Re-timed and confirmed: {vv['detail']}{extra}"
         self._set(app, file_id, status="fixed", detail=msg, sig=local_sig(local),
                   source=json.dumps({**src, "written": path, "change": cid}))
@@ -627,6 +621,7 @@ class Engine:
                     moved = [original] if original else []
                     cid = writer.record(app, f["item_id"], file_id, "bazarr", path, moved, {"picked": picked})
                     msg = f"Replaced via Bazarr. {result}" + (f" (Before that: {'; '.join(notes)}.)" if notes else "")
+                    msg += self.strip_if_bad(app, f, local, src)
                     self._set(app, file_id, status="replaced", detail=msg, sig=local_sig(local), last_check=now(),
                               verdict=json.dumps(v),
                               source=json.dumps({**cand_src, "written": path, "change": cid,
@@ -641,6 +636,22 @@ class Engine:
         except bazarr.BazarrError as e:
             notes.append(str(e))
             return give_up(str(e))
+
+    def strip_if_bad(self, app, f, local, src, bad=None):
+        """With "Remove out-of-sync embedded tracks" on, remux out the embedded track (text or picture) that
+        Subarr found to be bad. Never a track that checked out fine or couldn't be judged."""
+        if not settings.get("remove_bad_embedded") or not src or src.get("kind") not in ("embedded", "image"):
+            return ""
+        if bad is None:
+            kind = (db.jload(f.get("verdict"), {}) or {}).get("kind")
+            bad = kind in ("mismatch", "unclear") + sync.FIXABLE
+        if not bad:
+            return ""
+        try:
+            writer.remove_embedded(app, f["item_id"], f["file_id"], local, src["n"])
+            return " The bad embedded track was removed from the video (no re-encode; original kept)."
+        except Exception as e:  # noqa: BLE001
+            return f" (The embedded track was kept: {e}.)"
 
     # ------------------------------------------------------------- generating
     def queue_generation(self, app, file_id, name, why, manual=False):
@@ -704,12 +715,7 @@ class Engine:
         how = "translated to English" if info["task"] == "translate" else "transcribed"
         msg = (f"Generated {info['lines']} lines ({how} with the {info['model']} model, {took / 60:.0f} min)."
                + (" The old subtitle was moved to the backup folder." if replace else ""))
-        if src and src["kind"] == "embedded" and settings.get("remove_bad_embedded"):
-            try:
-                writer.remove_embedded(app, f["item_id"], file_id, local, src["n"])
-                msg += " The bad embedded track was removed."
-            except Exception as e:  # noqa: BLE001
-                msg += f" (The embedded track was kept: {e}.)"
+        msg += self.strip_if_bad(app, f, local, src)
         self._set(app, file_id, status="generated", detail=msg, sig=local_sig(local),
                   source=json.dumps({"kind": "generated", "written": path, "change": cid, "lang": target}))
         db.log("generated", f"Generated subtitles for {name}", msg, app, f["item_id"], file_id)

@@ -306,6 +306,9 @@ with TestClient(app, base_url="http://localhost") as c:
           f"E05 embedded track re-timed into a .en.srt -> {fstat(5)['detail']}")
     check(media.probe(eps[5])["subs"] == [] and len(media.probe(eps[5])["audio"]) == 1,
           "E05 bad embedded track remuxed out (audio kept)")
+    check(fstat(7)["status"] == "generated" and media.probe(eps[7])["subs"] == [],
+          f"E07 bad PGS: new subtitle generated and the bad picture track stripped -> {fstat(7)['detail']}")
+    check(len(media.probe(eps[6])["subs"]) == 1, "E06 good PGS track left alone")
     g = subs.load(stem[3] + ".en.srt")
     check(len(g.cues) > 50 and all(len(l) <= 42 for cu in g.cues for l in cu.text.split("\n")),
           f"generated subtitle has {len(g.cues)} readable lines")

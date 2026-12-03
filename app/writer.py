@@ -120,11 +120,13 @@ def restore(change_id):
     return ch
 
 
-def cleanup(days):
-    """Delete originals older than the backup period."""
+def cleanup(days, video_days=None):
+    """Delete originals older than the backup period (original videos: their own, shorter period)."""
     cutoff = time.time() - days * 86400
+    vcut = time.time() - (video_days if video_days is not None else days) * 86400
     n = 0
-    for ch in db.q("SELECT * FROM changes WHERE status='active' AND ts<?", (cutoff,)):
+    for ch in db.q("SELECT * FROM changes WHERE status='active' AND ((kind!='remove_embedded' AND ts<?) OR "
+                   "(kind='remove_embedded' AND ts<?))", (cutoff, vcut)):
         for _, bak in (db.jload(ch["extra"], {}) or {}).get("moved") or []:
             try:
                 if os.path.isfile(bak):

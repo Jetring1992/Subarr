@@ -42,10 +42,11 @@
   {{ tog('assume_untagged_sidecar', 'Treat subtitle files with no language in the name as your language') }}
   {{ tog('trust_disc_subs', 'Trust disc subtitles (PGS / VobSub)', "Picture subtitles from Blu-ray/DVD count as good unless the quick timing check shows they're clearly off. Off: they go to Needs review.") }}
   {{ tog('check_forced', 'Also check forced subtitles', 'Forced tracks only cover signs and foreign lines, so there is usually too little to check.') }}
-  {{ tog('remove_bad_embedded', 'Remove out-of-sync embedded tracks', 'After writing a fixed subtitle file, remux the video without the bad embedded track (no re-encode, original kept as a backup). Skipped for files still seeding.') }}
+  {{ tog('remove_bad_embedded', 'Remove bad embedded tracks', 'When an embedded subtitle (text or Blu-ray PGS) was found to be out of sync or wrong and Subarr has written a replacement, remux the video without it. No re-encode, about a minute per file; needs free space the size of the file. Never removes a track that checked out fine. Skipped for files still seeding.') }}
   {{ inp('output_tag', 'Extra name for files Subarr writes (optional)', help='e.g. "subarr" gives Show.en.subarr.srt. Leave empty for Show.en.srt, which every player understands.') }}
   {{ inp('scan_interval_min', 'Library scan every (minutes)', 'number') }}
-  {{ inp('backup_days', 'Keep originals for (days)', 'number') }}
+  {{ inp('backup_days', 'Keep original subtitles for (days)', 'number') }}
+  {{ inp('video_backup_days', 'Keep original videos for (days)', 'number', 'Only used when a bad embedded track was removed. Each one is a full copy of the episode, so this is shorter.') }}
   <p class="sub">{% if media_writable %}<span class="g">Media is writable:</span> fixing and generating will work.{% else %}<span class="r">Media looks read-only:</span> checking works, but fixing and generating need the media folder mounted read/write.{% endif %}</p>
 </div>
 

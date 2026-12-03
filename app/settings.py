@@ -52,6 +52,7 @@ DEFAULTS = {
     "max_line_chars": 42,
     # backups
     "backup_days": 30,                 # originals Subarr replaced are kept this long (Restore button)
+    "video_backup_days": 7,            # original videos (before a bad embedded track was removed): big, so shorter
     # notifications (Apprise URLs, one per line)
     "notify_urls": "",
     "notify_events": ["fixed", "generated", "review", "failed"],
