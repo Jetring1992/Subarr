@@ -21,6 +21,8 @@ Defaults are in brackets.
 | Re-time out-of-sync subtitles automatically [on] | For monitored files |
 | Generate a new subtitle when one can't be fixed [on] | For monitored files (not anime, see below) |
 | Ask Bazarr for a better subtitle first [on] | Before generating |
+| Set up shows in Bazarr when needed [on] | Try Bazarr syncs the title into Bazarr and gives it a languages profile with your language when it has none |
+| Bazarr languages profile to use [empty] | Name or ID; empty picks the one that's only your language |
 | Bazarr downloads to try per file [3] | |
 | Bazarr downloads per day [20] | For all files together |
 | Look after files with no dub [on] | Needs Dubbarr |

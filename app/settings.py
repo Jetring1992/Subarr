@@ -40,6 +40,8 @@ DEFAULTS = {
     "anime_detect": True,              # Sonarr series type Anime, an "anime" tag, or genre Anime
     "anime_auto_generate": False,      # let Whisper generate for anime on its own (otherwise only Bazarr is asked)
     "anime_dub_tolerance": 0.75,       # seconds of slack when only a dub can be checked against
+    "bazarr_set_profile": True,        # Try Bazarr gives a show with no languages profile one with your language
+    "bazarr_profile": "",              # which one (name or ID); empty: one that's only your language
     "bazarr_candidates": 3,            # downloads to try per file before generating
     "bazarr_daily_limit": 20,          # downloads per day, all files together (provider quotas)
     # dubbarr (the sister app): shares what each audio track really is, takes turns rewriting videos

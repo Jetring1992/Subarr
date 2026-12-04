@@ -116,6 +116,7 @@ class Engine:
         self.started = True
         threading.Thread(target=self._worker, daemon=True, name="subarr-worker").start()
         threading.Thread(target=self._scheduler, daemon=True, name="subarr-scheduler").start()
+        threading.Thread(target=self._backfill_extras, daemon=True, name="subarr-extras").start()
 
     URGENT = ("tidy_now", "restore", "fix_now", "check_now", "generate_now", "sync_item", "bazarr_now")
     SYNC = ("full_scan", "survey_item")  # talking to Sonarr/Radarr is cheap: not limited by the schedule
@@ -442,6 +443,32 @@ class Engine:
         kw["updated_at"] = now()
         cols = ", ".join(f"{k}=?" for k in kw)
         db.x(f"UPDATE files SET {cols} WHERE app=? AND file_id=?", (*kw.values(), app, file_id))
+        if "status" in kw or "source" in kw:
+            self.count_extras(app, file_id)
+
+    def _backfill_extras(self):
+        """Files checked before Subarr counted other subtitles: count them once, slowly, in the background."""
+        time.sleep(30)
+        marks = ",".join("?" * len(OK_STATES))
+        for r in db.q(f"SELECT app, file_id FROM files WHERE extras IS NULL AND status IN ({marks})", OK_STATES):
+            try:
+                self.count_extras(r["app"], r["file_id"])
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(0.05)
+
+    def count_extras(self, app, file_id):
+        """How many subtitles besides the one that checked out (for the Remove other subtitles button).
+        NULL when there's no subtitle that checked out."""
+        f = db.q1("SELECT * FROM files WHERE app=? AND file_id=?", (app, file_id))
+        n = None
+        if f and f["status"] in OK_STATES:
+            try:
+                emb, side = self.tidy_plan(f, settings.map_path(f["path"]), everything=True)
+                n = len(emb) + len(side)
+            except Exception:  # noqa: BLE001 - only a button's label
+                n = None
+        db.x("UPDATE files SET extras=? WHERE app=? AND file_id=?", (n, app, file_id))
 
     # ------------------------------------------------------------- choosing what to check
     @staticmethod
@@ -838,6 +865,12 @@ class Engine:
             current = src["path"]
         duration = ch["info"]["duration"]
         try:
+            if settings.get("bazarr_set_profile"):
+                did = b.ensure_profile(app, f["item_id"], code2, target, settings.get("bazarr_profile") or "")
+                if did:
+                    notes.append(did)
+                    db.log("info", f"Bazarr: set up {item.get('title', '?')}", did[0].upper() + did[1:] + ", so Bazarr "
+                           "can search it now and keeps looking after it.", app, f["item_id"])
             while attempts < max_tries:
                 if self.bazarr_downloads_today() >= cap:
                     if original and os.path.isfile(original[1]) and not os.path.isfile(original[0]):
@@ -1073,6 +1106,7 @@ class Engine:
                 upd["source"] = json.dumps(src)
         db.x("UPDATE files SET " + ", ".join(f"{k}=?" for k in upd) + " WHERE app=? AND file_id=?",
              (*upd.values(), app, file_id))
+        self.count_extras(app, file_id)
         if everything and not (done or notes):
             done.append("there were no other subtitles")
         if done or notes:

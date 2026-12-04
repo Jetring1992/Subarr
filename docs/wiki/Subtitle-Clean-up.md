@@ -20,7 +20,7 @@ Forced subtitles in your language are kept: they translate foreign-language scen
 
 ## The "Remove other subtitles" button
 
-On an episode or movie whose subtitle checked out, **Remove other subtitles** keeps only that one subtitle and removes everything else: other languages, SDH, forced, untagged tracks and stray files. Show and season headers have **Remove other subtitles (n)** for every file that checked out. It works whether or not the automatic clean-up is on, and the originals are kept for Restore.
+On an episode or movie whose subtitle checked out, **Remove other subtitles** keeps only that one subtitle and removes everything else: other languages, SDH, forced, untagged tracks and stray files. Show and season headers have **Remove other subtitles (n)**, where n counts the files that actually have other subtitles. The button disappears when there's nothing to remove. It works whether or not the automatic clean-up is on, and the originals are kept for Restore.
 
 Use it when a player keeps picking the wrong subtitle, e.g. an untagged track from another episode.
 

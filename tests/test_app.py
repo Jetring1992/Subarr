@@ -114,7 +114,7 @@ def m_files(seriesId: int):
 
 os.environ["SUBARR_SEARCH_ROOTS"] = MEDIA  # where Subarr looks for the share (normally: everything mounted)
 # ------------------------------------------------------------------ fake Bazarr (same API as Bazarr 1.6)
-from fastapi import Form, Request  # noqa: E402
+from fastapi import Form, Request, Response  # noqa: E402
 B = {"history": [], "blacklist": set(), "downloads": 0}
 BAZARR_CANDS = {   # episode 14 (E04): a wrong one that scores higher, and the right one
     14: [{"provider": "opensubtitlescom", "subtitle": "bad-1", "score": 95, "language": "en", "forced": "False",
@@ -151,6 +151,28 @@ BAZARR_SERIES = {}   # Bazarr's series list: {sonarr series id: profileId}; miss
 def bz_series(request: Request):
     sid = int(request.query_params.get("seriesid[]"))
     return {"data": [{"sonarrSeriesId": sid, "profileId": BAZARR_SERIES[sid]}] if sid in BAZARR_SERIES else []}
+
+
+BAZARR_PROFILES = [{"profileId": 1, "name": "English + Spanish", "items": [{"language": "en"}, {"language": "es"}]},
+                   {"profileId": 2, "name": "English", "items": [{"language": "en"}]}]
+
+
+@mock.get("/bazarr/api/system/languages/profiles")
+def bz_profiles():
+    return BAZARR_PROFILES
+
+
+@mock.patch("/bazarr/api/series")
+def bz_series_action(seriesid: int = Form(...), action: str = Form(...)):
+    if action == "sync":
+        BAZARR_SERIES.setdefault(seriesid, None)
+    return Response(status_code=204)
+
+
+@mock.post("/bazarr/api/series")
+def bz_series_profile(seriesid: int = Form(...), profileid: str = Form(...)):
+    BAZARR_SERIES[seriesid] = int(profileid)
+    return Response(status_code=204)
 
 
 @mock.get("/bazarr/api/providers/episodes")
@@ -641,9 +663,25 @@ with TestClient(app, base_url="http://localhost") as c:
     check(bool(ids) and db.q1("SELECT ep_ids FROM files WHERE app='sonarr' AND file_id=103")["ep_ids"],
           f"missing episode IDs are looked up and kept -> {ids}")
 
-    # ---- Bazarr's search crashing (HTTP 500): explained in words
+    # ---- Try Bazarr sets the show up in Bazarr first (synced + an English-only profile)
+    act = db.q1("SELECT message AS detail FROM activity WHERE title LIKE 'Bazarr: set up%' ORDER BY id LIMIT 1")
+    check(BAZARR_SERIES.get(1) == 2 and act and "added it to bazarr" in act["detail"].lower() and "“English”" in act["detail"],
+          f"Try Bazarr added the show to Bazarr and gave it the English profile -> {BAZARR_SERIES} {act}")
     from app import bazarr as BZ
     bz = BZ.Bazarr()
+    BAZARR_SERIES[7] = None
+    check("English + Spanish" in bz.ensure_profile("sonarr", 7, "en", "eng", "English + Spanish"),
+          "a profile named in Settings is used")
+    check(bz.ensure_profile("sonarr", 7, "en", "eng") == "", "nothing to do when it already has one")
+    BAZARR_SERIES[8] = None
+    try:
+        bz.ensure_profile("sonarr", 8, "fr", "fre")
+        msg = ""
+    except BZ.BazarrError as e:
+        msg = str(e)
+    check("no languages profile with your language" in msg, "no profile with your language: says so")
+
+    # ---- Bazarr's search crashing (HTTP 500): explained in words
     BAZARR_SERIES[1] = None
     m = bz.explain_search_error("sonarr", 1, BZ.BazarrError("HTTP 500", 500))
     check("no languages profile" in m, f"500 + no profile -> {m[:70]}")
@@ -735,12 +773,20 @@ with TestClient(app, base_url="http://localhost") as c:
     mux([(truth, "eng", ""), (spa, "und", ""), (truth, "eng", "English SDH")])
     c.post("/api/files/check", headers=H, json={"app": "sonarr", "ids": [105]})
     drain()
-    check(fstat(5)["status"] == "in_sync", "button test: English checked out")
+    check(fstat(5)["status"] == "in_sync" and fstat(5)["extras"] == 2,
+          f"button test: English checked out, 2 other subtitles counted -> {fstat(5)['extras']}")
     r = c.post("/api/files/cleanup", headers=H, json={"app": "sonarr", "ids": [105]})
     drain()
     left = [(t["lang"], t["sdh"]) for t in M.probe(eps[5])["subs"]]
     check(r.status_code == 200 and left == [("eng", False)], f"Remove other subtitles keeps only the checked one -> {left}")
-    check("Remove other subtitles" in c.get("/item/sonarr/1").text, "the button is on the page")
+    check(fstat(5)["extras"] == 0, "after it, nothing else is counted")
+    page = c.get("/item/sonarr/1").text
+    db.x("UPDATE files SET extras=0 WHERE app='sonarr'")
+    page = c.get("/item/sonarr/1").text
+    check("Remove other subtitles" not in page, "no other subtitles anywhere: no button, no number")
+    db.x("UPDATE files SET extras=3 WHERE app='sonarr' AND file_id=105")
+    page = c.get("/item/sonarr/1").text
+    check("Remove other subtitles (1)" in page, "the number counts only files that have other subtitles")
 
     # automatic: two English files next to the video -> the one that checked out stays
     c.post("/api/settings", headers=H, json={"subs_only_mine": True})

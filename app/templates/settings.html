@@ -49,6 +49,8 @@
   {{ tog('auto_fix', 'Re-time out-of-sync subtitles automatically', 'Shifts, stretches or splits the timing, then re-checks it at new spots before saving.') }}
   {{ tog('auto_generate_bad', "Generate a new subtitle when one can't be fixed", 'Wrong episode, wrong language, or a timing mess. The old one is kept in the backup folder.') }}
   {{ tog('bazarr_replace', 'Ask Bazarr for a better subtitle first', "Before generating, try Bazarr's other subtitles for the file, checking each one. A bad one Bazarr downloaded is blacklisted there so it never comes back.") }}
+  {{ tog('bazarr_set_profile', 'Set up shows in Bazarr when needed', "When you press Try Bazarr (or Subarr asks on its own) and Bazarr doesn't have the show or movie, or it has no languages profile, Subarr asks Bazarr to sync it and gives it a profile with your language, then searches. From then on Bazarr also looks after it itself.") }}
+  {{ inp('bazarr_profile', 'Bazarr languages profile to use', help='Name or ID of a profile in Bazarr. Empty: the one that has only your language (else the smallest that includes it).') }}
   {{ inp('bazarr_candidates', 'Bazarr downloads to try per file', 'number') }}
   {{ inp('bazarr_daily_limit', 'Bazarr downloads per day (all files)', 'number', 'Subtitle sites limit free accounts (OpenSubtitles: about 20 a day). When the limit is reached, Subarr waits until tomorrow.') }}
   {{ tog('dubbarr_nodub', 'Look after files with no dub (needs Dubbarr)', "When Dubbarr finds a file without audio in your language, its subtitles are all you have: Subarr checks it first and fixes or generates as usual, even if the show isn't monitored here.") }}

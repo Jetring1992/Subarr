@@ -67,6 +67,59 @@ class Bazarr:
         out = data.get("data", []) if isinstance(data, dict) else []
         return sorted(out, key=lambda c: -(float(c.get("score") or 0)))
 
+    # -------------------------------------------------------------- languages profile
+    def profiles(self):
+        data = self._req("GET", "system/languages/profiles") or []
+        return data if isinstance(data, list) else data.get("data", []) if isinstance(data, dict) else []
+
+    def pick_profile(self, code2, code3, wanted=""):
+        """The languages profile to give a show: the one named in Settings, else one that's only your
+        language, else the smallest one that includes it. None if no profile has your language."""
+        profs = self.profiles()
+        if wanted:
+            w = str(wanted).strip().lower()
+            for p in profs:
+                if str(p.get("profileId")) == w or (p.get("name") or "").strip().lower() == w:
+                    return p
+        codes = {code2, code3} - {None, ""}
+
+        def langs(p):
+            return {(i.get("language") or "").lower() for i in p.get("items") or []}
+        mine = [p for p in profs if langs(p) & codes]
+        if not mine:
+            return None
+        return sorted(mine, key=lambda p: (not langs(p) <= codes, len(langs(p)), p.get("profileId") or 0))[0]
+
+    def entry(self, app, item_id):
+        """Bazarr's own record of the show/movie ({} if Bazarr doesn't have it)."""
+        kind, key = ("series", "seriesid[]") if app == "sonarr" else ("movies", "radarrid[]")
+        rows = (self._req("GET", kind, params={key: item_id}) or {}).get("data") or []
+        return rows[0] if rows else {}
+
+    def ensure_profile(self, app, item_id, code2, code3, wanted=""):
+        """Make sure Bazarr can search this show/movie: it must know it and it needs a languages profile with
+        your language. Fixes what it can and says what it did ('' if nothing was needed)."""
+        kind = "series" if app == "sonarr" else "movies"
+        did = []
+        row = self.entry(app, item_id)
+        if not row:
+            key = "seriesid" if app == "sonarr" else "radarrid"
+            self._req("PATCH", kind, data={key: item_id, "action": "sync"})
+            row = self.entry(app, item_id)
+            if not row:
+                raise BazarrError(f"Bazarr doesn't have this {'show' if app == 'sonarr' else 'movie'} yet, even after "
+                                  f"asking it to sync from {'Sonarr' if app == 'sonarr' else 'Radarr'}")
+            did.append("added it to Bazarr")
+        if not row.get("profileId"):
+            prof = self.pick_profile(code2, code3, wanted)
+            if not prof:
+                raise BazarrError("Bazarr has no languages profile with your language: create one in Bazarr → "
+                                  "Settings → Languages, then try again")
+            key = "seriesid" if app == "sonarr" else "radarrid"
+            self._req("POST", kind, data={key: item_id, "profileid": str(prof["profileId"])})
+            did.append(f"set its Bazarr languages profile to “{prof.get('name') or prof['profileId']}”")
+        return " and ".join(did)
+
     def explain_search_error(self, app, item_id, err):
         """Bazarr's manual search crashed (HTTP 500): find the usual reason, in words you can act on."""
         if "Path mapping" in str(err) or "file not found" in str(err).lower():

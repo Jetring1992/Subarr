@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from . import arr, asr, auth, bazarr, db, languages, notify, peer, settings, vocab
 from .engine import JOB_NAMES, engine, job_text
 
-__version__ = "0.14.0"
+__version__ = "0.15.0"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -190,6 +190,9 @@ def counts():
     c["movies"] = (db.q1("SELECT COUNT(*) n FROM items WHERE app='radarr'") or {}).get("n", 0)
     c["files"] = sum(v for k, v in c.items() if k in STATUS)
     return c
+
+
+GOODS = ("in_sync", "fixed", "replaced", "generated", "trusted")
 
 
 def job_label(job):
@@ -450,7 +453,8 @@ def item_page(request: Request, app_name: str, item_id: int):
                 "all": [f["file_id"] for f in fs],
                 "fix": [f["file_id"] for f in fs if f["status"] in RESYNC],
                 "gen": [f["file_id"] for f in fs if f["status"] in NEEDS_NEW],
-                "good": [f["file_id"] for f in fs if f["status"] in ("in_sync", "fixed", "replaced", "generated", "trusted")]}
+                "good": [f["file_id"] for f in fs if f["status"] in GOODS and f.get("extras") != 0],
+                "extras": sum(1 for f in fs if f["status"] in GOODS and (f.get("extras") or 0) > 0)}
     bulk = {k: groups(v) for k, v in seasons.items()}
     bulk["show"] = groups(files)
     log = db.q("SELECT * FROM activity WHERE app=? AND item_id=? ORDER BY id DESC LIMIT 30", (app_name, item_id))
@@ -802,7 +806,8 @@ SETTING_TYPES = {
     "sonarr_url": str, "sonarr_api_key": str, "radarr_url": str, "radarr_api_key": str,
     "auth_method": str, "auth_required": str, "dry_run": bool, "scan_interval_min": int, "path_mappings": str,
     "subtitle_language": str, "monitor_new": bool, "auto_fix": bool, "auto_generate_missing": bool, "auto_generate_bad": bool,
-    "assume_untagged_sidecar": bool, "check_forced": bool, "trust_disc_subs": bool, "remove_bad_embedded": bool, "subs_only_mine": bool, "subs_also_keep": str, "output_tag": str,
+    "assume_untagged_sidecar": bool, "check_forced": bool, "trust_disc_subs": bool, "remove_bad_embedded": bool, "subs_only_mine": bool, "subs_also_keep": str,
+    "bazarr_set_profile": bool, "bazarr_profile": str, "output_tag": str,
     "check_clips": int, "min_clips": int, "clip_seconds": int, "sync_tolerance": float, "skip_edges_sec": int,
     "whisper_device": str, "check_model": str, "generate_model": str, "cpu_threads": int, "quiet_hours": str,
     "check_hours": str, "check_days": list,
