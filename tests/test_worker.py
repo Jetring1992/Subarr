@@ -36,6 +36,21 @@ b._proc.kill()
 b._proc.wait(5)
 t = b.transcribe(np.zeros(16000, dtype=np.float32), "small")
 check(t.language == "en", "if the process dies (e.g. out of memory), the next job starts it again")
+# the Stop button: a long transcription is stopped right away
+import threading  # noqa: E402
+os.environ["SUBARR_FAKE_WHISPER_DELAY"] = "20"
+b.unload()
+threading.Timer(1.5, b.cancel).start()
+t0, got = time.time(), None
+try:
+    b.transcribe(np.zeros(16000, dtype=np.float32), "small")
+except asr.Cancelled:
+    got = "cancelled"
+check(got == "cancelled" and time.time() - t0 < 10, f"Stop ends a running transcription ({time.time() - t0:.1f}s)")
+os.environ["SUBARR_FAKE_WHISPER_DELAY"] = "0"
+b.unload()
+t = b.transcribe(np.zeros(16000, dtype=np.float32), "small")
+check(t.language == "en", "and the next job runs normally")
 b.unload()
 check(not b.running(), "unload stops it")
 print("ALL PASSED" if ok else "SOME TESTS FAILED")

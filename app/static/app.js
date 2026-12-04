@@ -251,7 +251,8 @@
     const mode = $(".topmode");
     if (!mode) return;
     let lastAct = null;
-    const refreshable = /^\/(series|movies|queue|activity|item)/.test(location.pathname);
+    const refreshable = /^\/(series|movies|queue|activity|item|tasks)/.test(location.pathname);
+    const onTasks = location.pathname.startsWith("/tasks");
     async function tick() {
       try {
         const r = await fetch("/api/status", { credentials: "same-origin" });
@@ -262,7 +263,8 @@
         else if (st.paused) { mode.appendChild(el("span", "y", "Paused")); mode.appendChild(document.createTextNode(" · ")); }
         else if (st.scheduled) { mode.appendChild(el("span", "y", "Waiting for schedule (" + st.queued + " queued)")); mode.appendChild(document.createTextNode(" · ")); }
         mode.appendChild(st.dry_run ? el("span", "y", "Dry run") : el("span", "g", "Live"));
-        if (lastAct !== null && st.activity !== lastAct && refreshable && !document.body.classList.contains("selecting") &&
+        const key = onTasks ? [st.activity, st.current, st.queued, st.paused].join("|") : st.activity;
+        if (lastAct !== null && key !== lastAct && refreshable && !document.body.classList.contains("selecting") &&
             !document.querySelector("input:checked.sel, details[open] details[open], details.tbmenu[open]") &&
             !(document.activeElement && document.activeElement.matches("input,select,textarea"))) {
           const html = await (await fetch(location.href, { credentials: "same-origin" })).text();
@@ -278,7 +280,7 @@
             window.scrollTo(0, y);
           }
         }
-        lastAct = st.activity;
+        lastAct = key;
       } catch (e) { /* next time */ }
     }
     tick();

@@ -7,7 +7,8 @@ import hashlib
 import json
 import logging
 import os
-import queue
+import collections
+import itertools
 import re
 import threading
 import time
@@ -63,12 +64,46 @@ def ep_label(eps):
     return lab
 
 
+JOB_NAMES = {"full_scan": "Sync library", "sync_item": "Sync", "survey_item": "Check (report)", "check": "Check",
+             "check_once": "Check (report)", "check_now": "Check", "fix_now": "Fix", "generate": "Generate",
+             "generate_now": "Generate", "bazarr_now": "Try Bazarr", "bazarr": "Try Bazarr", "restore": "Restore",
+             "tidy": "Tidy subtitles", "tidy_now": "Remove other subtitles"}
+
+
+def job_text(job):
+    """'Generate Futurama S01E02' etc."""
+    if not job:
+        return ""
+    lab = JOB_NAMES.get(job[0], job[0].replace("_", " ").capitalize())
+    if job[0] == "full_scan":
+        return lab
+    if job[0] in ("sync_item", "survey_item") and len(job) >= 3:
+        it = db.q1("SELECT title FROM items WHERE app=? AND item_id=?", (job[1], job[2]))
+        return f"{lab} {it['title']}" if it else lab
+    if len(job) >= 3:
+        f = db.q1("SELECT f.label, i.title, f.app FROM files f JOIN items i ON i.app=f.app AND i.item_id=f.item_id "
+                  "WHERE f.app=? AND f.file_id=?", (job[1], job[2]))
+        if f:
+            lab += f" {f['title']}" + (f" {f['label']}" if f["app"] == "sonarr" else "")
+    return lab
+
+
+class Cancelled(BaseException):
+    """You pressed Stop on the running task. A BaseException so the many "never fail on this" handlers
+    (except Exception) don't swallow it."""
+
+
 class Engine:
+    LANES = ("urgent", "sync", "light", "heavy")
+
     def __init__(self):
-        self.urgent, self.sync, self.light, self.heavy = queue.Queue(), queue.Queue(), queue.Queue(), queue.Queue()
+        self.lanes = {n: collections.deque() for n in self.LANES}   # of (id, job)
         self.pending = set()
         self.pending_lock = threading.Lock()
+        self._ids = itertools.count(1)
         self.current = None
+        self.current_since = 0.0
+        self.stopping = False
         self.started = False
         self.next_full_scan = 0
         self.paused = False
@@ -86,55 +121,155 @@ class Engine:
     SYNC = ("full_scan", "survey_item")  # talking to Sonarr/Radarr is cheap: not limited by the schedule
     HEAVY = ("generate",)
 
+    def lane_of(self, job):
+        return ("urgent" if job[0] in self.URGENT else "sync" if job[0] in self.SYNC else
+                "heavy" if job[0] in self.HEAVY else "light")
+
     def enqueue(self, *job):
         with self.pending_lock:
             if job in self.pending:
                 return False
             self.pending.add(job)
-        q = (self.urgent if job[0] in self.URGENT else self.sync if job[0] in self.SYNC else
-             self.heavy if job[0] in self.HEAVY else self.light)
-        q.put(job)
+            self.lanes[self.lane_of(job)].append((next(self._ids), job))
         return True
 
     def queue_size(self):
-        return self.urgent.qsize() + self.sync.qsize() + self.light.qsize() + self.heavy.qsize()
+        return sum(len(d) for d in self.lanes.values())
 
     def waiting_for_schedule(self):
         """Work is queued but the schedule says not now."""
         t = datetime.now()
-        return (not self.paused and self.urgent.empty() and self.sync.empty() and
-                ((not self.light.empty() and not settings.checks_allowed(t)) or
-                 (self.light.empty() and not self.heavy.empty() and not settings.generation_allowed(t))))
+        L = self.lanes
+        return (not self.paused and not L["urgent"] and not L["sync"] and
+                ((bool(L["light"]) and not settings.checks_allowed(t)) or
+                 (not L["light"] and bool(L["heavy"]) and not settings.generation_allowed(t))))
+
+    def take(self, gates=None):
+        """The next job whose lane may run now (None if none). Your clicks first, then syncs, checks, generation."""
+        t = datetime.now()
+        gates = gates or {"urgent": True, "sync": not self.paused,
+                          "light": not self.paused and settings.checks_allowed(t),
+                          "heavy": not self.paused and settings.generation_allowed(t)}
+        with self.pending_lock:
+            for name in self.LANES:
+                if gates.get(name) and self.lanes[name]:
+                    _, job = self.lanes[name].popleft()
+                    self.pending.discard(job)
+                    return job
+        return None
+
+    # ------------------------------------------------------------- the Tasks page: see, edit, cancel
+    def snapshot(self, limit=200):
+        """[(lane, [(id, job), ...first `limit`], total)] in the order they'll run."""
+        with self.pending_lock:
+            return [(n, list(itertools.islice(self.lanes[n], limit)), len(self.lanes[n])) for n in self.LANES]
+
+    def kinds(self, lane):
+        with self.pending_lock:
+            return collections.Counter(job[0] for _, job in self.lanes[lane])
+
+    def cancel(self, ids=None, lane=None, kind=None):
+        """Drop waiting jobs: by id, or every job of a kind (in a lane), or a whole lane, or everything."""
+        ids = set(ids or [])
+        dropped = []
+        with self.pending_lock:
+            for name in self.LANES:
+                if lane and name != lane:
+                    continue
+                keep = collections.deque()
+                for jid, job in self.lanes[name]:
+                    hit = jid in ids if ids else (kind is None or job[0] == kind)
+                    (dropped if hit else keep).append((jid, job))
+                self.lanes[name] = keep
+            for _, job in dropped:
+                self.pending.discard(job)
+        for _, job in dropped:
+            self.undo_queued_status(job)
+        return len(dropped)
+
+    def run_next(self, jid):
+        """Move a waiting job to the very front: it runs next, whatever the schedule or pause."""
+        with self.pending_lock:
+            for name in self.LANES:
+                for entry in self.lanes[name]:
+                    if entry[0] == jid:
+                        self.lanes[name].remove(entry)
+                        self.lanes["urgent"].appendleft(entry)
+                        return True
+        return False
+
+    def set_model(self, jid, model):
+        """Change the Whisper model of a waiting generation."""
+        with self.pending_lock:
+            for name in self.LANES:
+                d = self.lanes[name]
+                for i, (eid, job) in enumerate(d):
+                    if eid != jid:
+                        continue
+                    if job[0] == "generate":        # (app, file_id, manual, model, regen)
+                        a = list(job[1:]) + [False, None, False][len(job) - 1:]
+                        new = ("generate", a[0], a[1], a[2], model or None, a[4])
+                    elif job[0] == "generate_now":  # (app, file_id, model, regen)
+                        a = list(job[1:]) + [None, False][len(job) - 3:]
+                        new = ("generate_now", a[0], a[1], model or None, a[3])
+                    else:
+                        return False
+                    self.pending.discard(job)
+                    self.pending.add(new)
+                    d[i] = (eid, new)
+                    return True
+        return False
+
+    def undo_queued_status(self, job):
+        """A cancelled generation or Bazarr request: the file goes back to what it was waiting from."""
+        if job[0] in ("generate", "generate_now", "bazarr_now") and len(job) >= 3:
+            f = db.q1("SELECT status, verdict FROM files WHERE app=? AND file_id=?", (job[1], job[2]))
+            if f and f["status"] in ("gen_queued", "bazarr_queued"):
+                self._set(job[1], job[2], status="bad" if f["verdict"] else "missing",
+                          detail="Cancelled by you on the Tasks page.")
+                fi = db.q1("SELECT item_id FROM files WHERE app=? AND file_id=?", (job[1], job[2]))
+                if fi:
+                    self.refresh_item(job[1], fi["item_id"])
+
+    def stop_current(self):
+        """Stop the running task at its next step (a running Whisper is stopped right away)."""
+        if self.current is None:
+            return False
+        self.stopping = True
+        asr.backend.cancel()
+        return True
+
+    def checkpoint(self):
+        if self.stopping:
+            raise Cancelled()
 
     def _next_job(self):
         while True:
-            t = datetime.now()
-            for q, gate in ((self.urgent, True), (self.sync, not self.paused),
-                            (self.light, not self.paused and settings.checks_allowed(t)),
-                            (self.heavy, not self.paused and settings.generation_allowed(t))):
-                if gate:
-                    try:
-                        return q.get_nowait()
-                    except queue.Empty:
-                        pass
+            job = self.take()
+            if job is not None:
+                return job
             time.sleep(1)
 
     def _worker(self):
         while True:
             job = self._next_job()
-            with self.pending_lock:
-                self.pending.discard(job)
-            self.current = job
-            try:
-                getattr(self, "job_" + job[0])(*job[1:])
-            except arr.ArrError as e:
-                db.log("error", "Sonarr/Radarr error", str(e))
-                log.warning("%s: %s", job, e)
-            except Exception as e:  # noqa: BLE001 - never let the worker die
-                log.exception("job %s failed", job)
-                db.log("error", "Internal error", f"{job[0]}: {e.__class__.__name__}: {e}")
-            finally:
-                self.current = None
+            self.run_job(job)
+
+    def run_job(self, job):
+        self.current, self.current_since, self.stopping = job, time.time(), False
+        try:
+            getattr(self, "job_" + job[0])(*job[1:])
+        except (Cancelled, asr.Cancelled):
+            self.undo_queued_status(job)
+            db.log("info", "Stopped by you", job_text(job) + ". Anything it had already finished is kept.")
+        except arr.ArrError as e:
+            db.log("error", "Sonarr/Radarr error", str(e))
+            log.warning("%s: %s", job, e)
+        except Exception as e:  # noqa: BLE001 - never let the worker die
+            log.exception("job %s failed", job)
+            db.log("error", "Internal error", f"{job[0]}: {e.__class__.__name__}: {e}")
+        finally:
+            self.current, self.stopping = None, False
 
     def _scheduler(self):
         time.sleep(5)
@@ -499,7 +634,10 @@ class Engine:
         return subs.parse(subs.decode(data), src["fmt"])
 
     def clip_fn(self, local, audio_n):
-        return lambda start, length: media.audio(local, audio_n, start, length)
+        def clip(start, length):
+            self.checkpoint()
+            return media.audio(local, audio_n, start, length)
+        return clip
 
     def run_check(self, local, sub, src, ch, duration, anime=False):
         """Check against the same-language audio first; if that can't decide, try the main audio track.

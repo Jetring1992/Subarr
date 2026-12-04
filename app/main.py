@@ -14,9 +14,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from . import arr, asr, auth, bazarr, db, languages, notify, peer, settings, vocab
-from .engine import engine
+from .engine import JOB_NAMES, engine, job_text
 
-__version__ = "0.13.0"
+__version__ = "0.14.0"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -193,18 +193,15 @@ def counts():
 
 
 def job_label(job):
-    if not job:
-        return ""
     names = {"full_scan": "Syncing library", "check": "Checking", "check_now": "Checking", "fix_now": "Fixing",
              "generate": "Generating", "generate_now": "Generating", "sync_item": "Syncing", "restore": "Restoring",
-             "tidy": "Tidying subtitles", "tidy_now": "Removing other subtitles"}
-    lab = names.get(job[0], job[0])
-    if len(job) >= 3 and job[0] != "sync_item":
-        f = db.q1("SELECT f.label, i.title, f.app FROM files f JOIN items i ON i.app=f.app AND i.item_id=f.item_id "
-                  "WHERE f.app=? AND f.file_id=?", (job[1], job[2]))
-        if f:
-            lab += f" {f['title']}" + (f" {f['label']}" if f["app"] == "sonarr" else "")
-    return lab
+             "tidy": "Tidying subtitles", "tidy_now": "Removing other subtitles", "bazarr_now": "Asking Bazarr",
+             "bazarr": "Asking Bazarr", "survey_item": "Checking"}
+    if not job:
+        return ""
+    text = job_text(job)
+    first = JOB_NAMES.get(job[0], "")
+    return names.get(job[0], first) + text[len(first):] if first and text.startswith(first) else text
 
 
 def render(request, name, **ctx):
@@ -512,6 +509,78 @@ def settings_page(request: Request):
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+LANE_INFO = {
+    "urgent": ("Your clicks", "Buttons you pressed. Run first, whatever the schedule or pause."),
+    "sync": ("Library syncs", "Reading shows, movies and files from Sonarr/Radarr. Quick; not limited by the schedule."),
+    "light": ("Checks and fixes", "Sync checks, re-timing, Bazarr and clean-up for monitored titles. Follow the schedule."),
+    "heavy": ("Generating", "Whisper making new subtitles. Follows the generation hours."),
+}
+
+
+def tasks_state():
+    lanes = []
+    for name, jobs, total in engine.snapshot(200):
+        title, note = LANE_INFO[name]
+        kinds = sorted(engine.kinds(name).items(), key=lambda kv: -kv[1])
+        rows = []
+        for jid, job in jobs:
+            model = None
+            if job[0] == "generate_now":
+                model = job[3] if len(job) > 3 else None
+            elif job[0] == "generate":
+                model = job[4] if len(job) > 4 else None
+            rows.append({"id": jid, "kind": job[0], "label": job_text(job),
+                         "gen": job[0] in ("generate", "generate_now"), "model": model or ""})
+        lanes.append({"lane": name, "title": title, "note": note, "total": total, "jobs": rows,
+                      "kinds": [{"kind": k, "name": JOB_NAMES.get(k, k.replace("_", " ").capitalize()), "n": n}
+                                for k, n in kinds]})
+    now = None
+    if engine.current is not None:
+        now = {"label": job_label(engine.current), "for": int(time.time() - engine.current_since),
+               "stopping": engine.stopping}
+    t = datetime.now()
+    return {"now": now, "lanes": lanes, "queued": engine.queue_size(), "paused": engine.paused,
+            "checks_open": settings.checks_allowed(t), "gen_open": settings.generation_allowed(t)}
+
+
+@app.get("/api/tasks")
+def api_tasks():
+    return tasks_state()
+
+
+@app.post("/api/tasks/{action}")
+async def api_tasks_action(request: Request, action: str):
+    data = await body(request)
+    if action == "stop":
+        return {"ok": engine.stop_current()}
+    if action == "cancel":
+        ids = [int(i) for i in data.get("ids") or [] if str(i).isdigit()]
+        lane = data.get("lane") if data.get("lane") in engine.LANES else None
+        kind = str(data.get("kind") or "") or None
+        if not ids and not lane and not kind and not data.get("all"):
+            return JSONResponse({"error": "nothing selected"}, 400)
+        n = engine.cancel(ids=ids, lane=lane, kind=kind)
+        if n and (len(ids) != 1):
+            db.log("info", "Tasks cancelled", f"Dropped {n} waiting task(s). Scheduled scans and checks come back "
+                   "on their own; anything you clicked needs clicking again.")
+        return {"ok": True, "cancelled": n}
+    if action == "next":
+        return {"ok": engine.run_next(int(data.get("id") or 0))}
+    if action == "model":
+        model = str(data.get("model") or "")
+        if model and model not in asr.MODELS:
+            return JSONResponse({"error": "unknown model"}, 400)
+        if not engine.set_model(int(data.get("id") or 0), model):
+            return JSONResponse({"error": "That task already started or isn't a generation."}, 400)
+        return {"ok": True}
+    return JSONResponse({"error": "unknown action"}, 400)
+
+
+@app.get("/tasks", response_class=HTMLResponse)
+def page_tasks(request: Request):
+    return render(request, "tasks.html", t=tasks_state())
 
 
 @app.get("/api/status")

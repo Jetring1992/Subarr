@@ -15,6 +15,16 @@ curl -H "X-Api-Key: $KEY" http://SERVER:6464/api/status
 | POST | `/api/pause` | `{"paused": true}` |
 | POST | `/api/scan` | Sync the library from Sonarr/Radarr |
 
+## Tasks
+
+| Method | Path | Body |
+|---|---|---|
+| GET | `/api/tasks` | What's running and every waiting task (first 200 per section), with IDs |
+| POST | `/api/tasks/stop` | Stop the running task |
+| POST | `/api/tasks/cancel` | `{"ids": [...]}`, or `{"lane": "urgent" \| "sync" \| "light" \| "heavy"}`, `{"kind": "generate"}`, or `{"all": true}` |
+| POST | `/api/tasks/next` | `{"id"}`: run it next |
+| POST | `/api/tasks/model` | `{"id", "model"}`: change a waiting generation's model (`""` for the default) |
+
 ## Shows and movies
 
 | Method | Path | Body |

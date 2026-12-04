@@ -12,7 +12,10 @@ button,input,select,textarea{font:inherit;color:inherit}
 .topbar{position:sticky;top:0;z-index:30;height:56px;display:flex;align-items:center;gap:6px;padding:0 12px;background:var(--side);border-bottom:1px solid #1c2026}
 .hamb{width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:8px;background:transparent;color:#cfd4da;cursor:pointer}
 .hamb:hover{background:#171a1f}.hamb:focus-visible{outline:2px solid #7fd8c0}
-.topmode{margin-left:auto;font-size:12px;color:var(--muted);padding-right:6px}
+.topmode{margin-left:auto;font-size:12px;color:var(--muted);padding-right:6px;text-decoration:none}
+.topmode:hover{text-decoration:underline}
+.chip .kbtn{background:none;border:0;color:inherit;cursor:pointer;font-size:16px;line-height:1;padding:0 2px;opacity:.7}
+.chip .kbtn:hover{opacity:1}
 .layout{display:flex;min-height:calc(100vh - 56px)}
 .side{flex:none;width:240px;background:var(--side);padding:16px 12px;display:flex;flex-direction:column;gap:4px;
   position:sticky;top:56px;height:calc(100vh - 56px);overflow-y:auto}

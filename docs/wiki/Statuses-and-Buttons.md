@@ -44,6 +44,11 @@ The **Names & words for Whisper** box keeps spellings Whisper should use for thi
 - **Check All:** check every file once, report only for unmonitored titles. The tiles at the top show how the library stands.
 - **Sync Library:** re-read the list of shows, movies and files from Sonarr/Radarr. It doesn't check anything by itself.
 
-## Top bar
+## Top bar and Tasks
 
-Shows what's running and how many jobs are queued, *Waiting for schedule* when work is held for the [[Schedule and Performance|schedule]], and a **Pause** button.
+The top bar shows what's running and how many jobs are queued, or *Waiting for schedule* when work is held for the [[Schedule and Performance|schedule]]. Click it, or **Tasks** in the sidebar, to open the Tasks page:
+
+- **Running now**, with **Stop**. A running Whisper is stopped at once; checks stop at their next step. Anything already finished is kept.
+- **Waiting**, in the order it will run: *Your clicks* (run first, any time), *Library syncs*, *Checks and fixes* (follow the check hours) and *Generating* (follow the generation hours).
+- Per task: **Run next** (jumps the queue, whatever the schedule), **Model ▾** for generations (change the Whisper model before it starts), and **Cancel**. Each section has **Cancel all**, the × on a chip cancels every task of that kind, and **Pause / Resume** holds background work.
+- A cancelled generation or Bazarr request puts the file back to how it was.

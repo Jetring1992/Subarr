@@ -10,6 +10,7 @@ up as a GPU user. Messages over a multiprocessing pipe:
 Audio is passed as a path to a .npy file (an episode is ~170 MB of samples: too much to pickle around).
 """
 import os
+import time
 
 
 def main():
@@ -42,6 +43,7 @@ def serve(conn, model_dir, extra_dir):
         try:
             samples = np.load(arg["path"])
             if fake:
+                time.sleep(float(os.environ.get("SUBARR_FAKE_WHISPER_DELAY") or 0))
                 conn.send(("ok", {"words": [], "segments": [(0.0, samples.size / 16000, "", 0.9)],
                                   "language": "en", "language_probability": 1.0, "pid": os.getpid()}))
                 continue

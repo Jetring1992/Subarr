@@ -268,14 +268,9 @@ def drain():
     """Run queued jobs until the queues are empty (the worker thread isn't started in tests)."""
     n = 0
     while engine.queue_size() and n < 200:
-        for q in (engine.urgent, engine.sync, engine.light, engine.heavy):
-            if not q.empty():
-                job = q.get_nowait()
-                with engine.pending_lock:
-                    engine.pending.discard(job)
-                getattr(engine, "job_" + job[0])(*job[1:])
-                n += 1
-                break
+        job = engine.take({lane: True for lane in engine.LANES})
+        getattr(engine, "job_" + job[0])(*job[1:])
+        n += 1
     return n
 
 
@@ -760,6 +755,51 @@ with TestClient(app, base_url="http://localhost") as c:
     check(fstat(5)["status"] == "in_sync" and len(side) == 1 and emb == [],
           f"duplicate English files and track removed once one checked out -> files {side}, tracks {emb}")
     c.post("/api/settings", headers=H, json={"subs_only_mine": False})
+
+    # ---- Tasks page: see, edit and cancel what's queued
+    drain()
+    c.post("/api/files/generate", headers=H, json={"app": "sonarr", "ids": [102, 103]})
+    engine.enqueue("check", "sonarr", 104)
+    st = c.get("/api/tasks", headers=H).json()
+    lanes = {l["lane"]: l for l in st["lanes"]}
+    gens = [j for j in lanes["urgent"]["jobs"] if j["gen"]]
+    check(st["queued"] == 3 and len(gens) == 2 and "Test Show S01E02" in gens[0]["label"],
+          f"Tasks lists what's queued -> {[j['label'] for l in st['lanes'] for j in l['jobs']]}")
+    page = c.get("/tasks").text
+    check(page.count("Cancel</button>") == 3 and "Run next" in page and "Model ▾" in page, "Tasks page renders")
+    r = c.post("/api/tasks/model", headers=H, json={"id": gens[1]["id"], "model": "large-v3"})
+    st = c.get("/api/tasks", headers=H).json()
+    m = [j["model"] for l in st["lanes"] for j in l["jobs"] if j["id"] == gens[1]["id"]]
+    check(r.status_code == 200 and m == ["large-v3"], f"a waiting generation's model can be changed -> {m}")
+    chk = lanes["light"]["jobs"][0]
+    c.post("/api/tasks/next", headers=H, json={"id": chk["id"]})
+    st = c.get("/api/tasks", headers=H).json()
+    check(st["lanes"][0]["jobs"][0]["id"] == chk["id"], "Run next puts a check at the front")
+    c.post("/api/tasks/cancel", headers=H, json={"ids": [gens[0]["id"]]})
+    f2 = fstat(2)
+    check(engine.queue_size() == 2 and f2["status"] in ("bad", "missing"),
+          f"cancelling a generation puts the file back -> {f2['status']}")
+    c.post("/api/tasks/cancel", headers=H, json={"kind": "check"})
+    check(engine.queue_size() == 1, "cancel all of one kind")
+    c.post("/api/tasks/cancel", headers=H, json={"all": True})
+    check(engine.queue_size() == 0 and fstat(3)["status"] in ("bad", "missing"), "Cancel all empties the queue")
+    # Stop: the running check stops at its next audio clip
+    from app.engine import Cancelled
+    calls = []
+    real = engine.job_check_now
+
+    def slow_check(app, fid, *a):
+        calls.append(fid)
+        engine.stop_current()
+        engine.clip_fn(eps[1], 0)(10, 5)   # the next step sees the Stop
+
+    engine.job_check_now = slow_check
+    engine.run_job(("check_now", "sonarr", 101))
+    engine.job_check_now = real
+    stopped = db.q1("SELECT title FROM activity ORDER BY id DESC LIMIT 1")["title"]
+    check(calls == [101] and stopped == "Stopped by you" and engine.current is None and not engine.stopping,
+          f"Stop ends the running task -> {stopped}")
+    check(issubclass(Cancelled, BaseException) and not issubclass(Cancelled, Exception), "Stop isn't swallowed")
 
 shutil.rmtree(MEDIA, ignore_errors=True)
 shutil.rmtree(CFG, ignore_errors=True)

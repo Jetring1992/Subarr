@@ -13,6 +13,10 @@ import numpy as np
 from . import settings
 
 log = logging.getLogger("subarr.asr")
+
+
+class Cancelled(BaseException):
+    """Whisper was stopped by the Stop button."""
 MODEL_DIR = os.environ.get("WHISPER_MODEL_DIR", "/opt/whisper")          # baked into the image (read-only)
 EXTRA_MODEL_DIR = os.path.join(os.environ.get("SUBARR_CONFIG", "/config"), "models")  # other sizes, downloaded once
 SR = 16000
@@ -85,6 +89,7 @@ class WhisperBackend:
     def __init__(self):
         self._proc = None
         self._conn = None
+        self._cancel = False
         self._lock = threading.Lock()
         self._last_used = 0.0
         self.busy = False
@@ -170,9 +175,20 @@ class WhisperBackend:
         with self._lock:
             self._stop("asked to")
 
+    def cancel(self):
+        """Stop what Whisper is doing right now (the Stop button). The process is killed, not asked: a long
+        transcription doesn't read messages. It starts again on the next request."""
+        proc = self._proc
+        if self.busy and proc is not None and proc.poll() is None:
+            self._cancel = True
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
     def _call(self, cmd, arg):
         with self._lock:
-            self.busy = True
+            self.busy, self._cancel = True, False
             try:
                 for attempt in (1, 2):
                     if not self.running():
@@ -182,6 +198,9 @@ class WhisperBackend:
                         status, res = self._conn.recv()
                         break
                     except (EOFError, OSError, BrokenPipeError):
+                        if self._cancel:
+                            self._stop("stopped by you")
+                            raise Cancelled() from None
                         self._stop("it crashed")  # e.g. out of memory: start fresh once
                         if attempt == 2:
                             raise RuntimeError("the Whisper process stopped unexpectedly (out of memory?)")
