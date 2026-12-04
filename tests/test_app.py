@@ -786,7 +786,46 @@ with TestClient(app, base_url="http://localhost") as c:
     check("Remove other subtitles" not in page, "no other subtitles anywhere: no button, no number")
     db.x("UPDATE files SET extras=3 WHERE app='sonarr' AND file_id=105")
     page = c.get("/item/sonarr/1").text
-    check("Remove other subtitles (1)" in page, "the number counts only files that have other subtitles")
+    check("Remove other subtitles (3)" in page, "the number is how many other subtitles there are, not episodes")
+
+    # a re-timed embedded subtitle: the file Subarr wrote is the good one, the bad track is the extra
+    mux([([(s_ - 1.5, e_ - 1.5, t_) for s_, e_, t_ in truth if s_ > 2], "eng", ""), (spa, "spa", "")])
+    c.post("/api/files/check", headers=H, json={"app": "sonarr", "ids": [105]})
+    drain()
+    c.post("/api/files/fix", headers=H, json={"app": "sonarr", "ids": [105]})
+    drain()
+    f5 = fstat(5)
+    src5 = db.jload(f5["source"], {}) or {}
+    written = src5.get("written") or src5.get("path")
+    check(f5["status"] in ("fixed", "in_sync") and written and written.endswith(".en.srt") and os.path.isfile(written),
+          f"E05 re-timed into a file -> {f5['status']}: {f5['detail']} | {f5['source']}")
+    c.post("/api/files/cleanup", headers=H, json={"app": "sonarr", "ids": [105]})
+    drain()
+    left = [t["lang"] for t in M.probe(eps[5])["subs"]]
+    check(os.path.isfile(written) and left == [],
+          f"Remove other subtitles keeps Subarr's re-timed file and removes the bad track -> file kept "
+          f"{os.path.isfile(written)}, tracks left {left}")
+
+    # the plan itself: status fixed, source = the embedded track it came from + the file it wrote
+    mux([([(s_ - 1.5, e_ - 1.5, t_) for s_, e_, t_ in truth if s_ > 2], "eng", ""), (spa, "spa", "")])
+    with open(written, "w") as fh:
+        fh.write(fixtures.srt(truth))
+    row = dict(fstat(5), status="fixed",
+               source=json.dumps({"kind": "embedded", "n": 0, "lang": "eng", "written": written}))
+    emb, side = engine.tidy_plan(row, eps[5], everything=True)
+    check([t["lang"] for t, _ in emb] == ["eng", "spa"] and side == [],
+          f"fixed from a track: the bad track goes, the written file stays -> {[t['lang'] for t, _ in emb]}, {side}")
+    emb, side = engine.tidy_plan(row, eps[5])
+    check([t["lang"] for t, _ in emb] == ["spa", "eng"] and side == [],
+          f"automatic clean-up agrees -> {[t['lang'] for t, _ in emb]}, {side}")
+
+    # repair: a written file that an older version moved to the backup comes back
+    from app import writer as W
+    db.x("UPDATE files SET source=? WHERE app='sonarr' AND file_id=105", (json.dumps({**src5, "written": written}),))
+    W.remove_sidecar("sonarr", 1, 105, written, "test")
+    check(not os.path.isfile(written), "simulated old bug: Subarr's own file moved away")
+    n = engine.repair_removed_written()
+    check(n == 1 and os.path.isfile(written), "repair puts it back")
 
     # automatic: two English files next to the video -> the one that checked out stays
     c.post("/api/settings", headers=H, json={"subs_only_mine": True})

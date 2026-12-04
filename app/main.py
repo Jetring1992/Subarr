@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from . import arr, asr, auth, bazarr, db, languages, notify, peer, settings, vocab
 from .engine import JOB_NAMES, engine, job_text
 
-__version__ = "0.15.0"
+__version__ = "0.15.1"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -454,7 +454,7 @@ def item_page(request: Request, app_name: str, item_id: int):
                 "fix": [f["file_id"] for f in fs if f["status"] in RESYNC],
                 "gen": [f["file_id"] for f in fs if f["status"] in NEEDS_NEW],
                 "good": [f["file_id"] for f in fs if f["status"] in GOODS and f.get("extras") != 0],
-                "extras": sum(1 for f in fs if f["status"] in GOODS and (f.get("extras") or 0) > 0)}
+                "extras": sum(f.get("extras") or 0 for f in fs if f["status"] in GOODS)}
     bulk = {k: groups(v) for k, v in seasons.items()}
     bulk["show"] = groups(files)
     log = db.q("SELECT * FROM activity WHERE app=? AND item_id=? ORDER BY id DESC LIMIT 30", (app_name, item_id))

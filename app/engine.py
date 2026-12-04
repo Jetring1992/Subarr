@@ -446,9 +446,42 @@ class Engine:
         if "status" in kw or "source" in kw:
             self.count_extras(app, file_id)
 
+    def repair_removed_written(self):
+        """0.13-0.15 bug: clean-up could treat the subtitle Subarr wrote (re-timed etc.) as an extra and move it
+        to the backup folder, keeping the bad track it replaced. Put those files back and tidy again."""
+        n = 0
+        for ch in db.q("SELECT * FROM changes WHERE kind='remove_sidecar' AND status='active'"):
+            f = db.q1("SELECT * FROM files WHERE app=? AND file_id=?", (ch["app"], ch["file_id"]))
+            src = db.jload((f or {}).get("source"), {}) or {}
+            if not f or not src.get("written") or os.path.realpath(ch["path"]) != os.path.realpath(src["written"]):
+                continue
+            if os.path.exists(ch["path"]):
+                continue
+            try:
+                writer.restore(ch["id"])
+            except Exception as e:  # noqa: BLE001
+                log.warning("couldn't put back %s: %s", ch["path"], e)
+                continue
+            n += 1
+            db.x("UPDATE files SET tidy_sig=NULL, extras=NULL WHERE app=? AND file_id=?", (ch["app"], ch["file_id"]))
+            it = db.q1("SELECT title FROM items WHERE app=? AND item_id=?", (ch["app"], ch["item_id"])) or {}
+            db.log("info", f"Put back Subarr's subtitle: {it.get('title', '?')} {f.get('label') or ''}".strip(),
+                   f"Clean-up had moved {os.path.basename(ch['path'])} (the subtitle Subarr fixed or wrote) to the "
+                   "backup folder by mistake. It's back next to the video.", ch["app"], ch["item_id"], ch["file_id"])
+        if n:
+            log.info("Put back %d subtitle file(s) that clean-up had removed by mistake", n)
+        return n
+
     def _backfill_extras(self):
         """Files checked before Subarr counted other subtitles: count them once, slowly, in the background."""
         time.sleep(30)
+        try:
+            self.repair_removed_written()
+        except Exception:  # noqa: BLE001
+            log.exception("repair failed")
+        if settings.get("_extras_counted_v") != 2:
+            db.x("UPDATE files SET extras=NULL")   # counted by 0.15.0's rule: count again
+            settings.set("_extras_counted_v", 2)
         marks = ",".join("?" * len(OK_STATES))
         for r in db.q(f"SELECT app, file_id FROM files WHERE extras IS NULL AND status IN ({marks})", OK_STATES):
             try:
@@ -997,6 +1030,20 @@ class Engine:
                 continue  # done, or Dubbarr took it on in the last day
             self.enqueue("tidy", app, f["file_id"])
 
+    @staticmethod
+    def good_subtitle(f):
+        """(embedded track number, file path) of the subtitle that checked out: one of them is set.
+        A re-timed, Bazarr or generated subtitle is the file Subarr wrote ("written"), never the track it came
+        from (that one was the bad one)."""
+        src = db.jload(f.get("source"), {}) or {}
+        if src.get("written"):
+            return None, os.path.realpath(src["written"])
+        if src.get("kind") == "sidecar" and src.get("path"):
+            return None, os.path.realpath(src["path"])
+        if src.get("kind") in ("embedded", "image") and src.get("n") is not None:
+            return src["n"], None
+        return None, None
+
     def tidy_plan(self, f, local, everything=False):
         """What to remove so only your language's subtitles stay (plus "also keep" languages):
         one regular, one SDH, one forced. Returns (embedded [(track, why)], sidecars [(file, why)]).
@@ -1012,10 +1059,8 @@ class Engine:
         if not info:
             return [], []
         keep, target = self.keep_langs(), languages.primary()
-        src = db.jload(f.get("source"), {}) or {}
         good = f["status"] in OK_STATES
-        checked_n = src.get("n") if good and src.get("kind") in ("embedded", "image") else None
-        checked_path = os.path.realpath(src.get("path") or "") if good and src.get("kind") == "sidecar" else None
+        checked_n, checked_path = self.good_subtitle(f) if good else (None, None)
         assume = settings.get("assume_untagged_sidecar")
         entries = [("emb", s, s["lang"]) for s in info["subs"]]
         entries += [("side", sc, sc["lang"] or (target if assume else "")) for sc in media.sidecars(local)]
@@ -1101,7 +1146,7 @@ class Engine:
             # Subarr's own remux: the subtitle verdict still stands; renumber the checked track
             upd["sig"] = new_sig
             src = db.jload(f.get("source"), {}) or {}
-            if src.get("kind") in ("embedded", "image") and src.get("n") is not None:
+            if src.get("kind") in ("embedded", "image") and src.get("n") is not None and not src.get("written"):
                 src["n"] -= sum(1 for s, _ in emb if s["n"] < src["n"])
                 upd["source"] = json.dumps(src)
         db.x("UPDATE files SET " + ", ".join(f"{k}=?" for k in upd) + " WHERE app=? AND file_id=?",
