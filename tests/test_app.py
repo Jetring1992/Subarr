@@ -114,7 +114,7 @@ def m_files(seriesId: int):
 
 os.environ["SUBARR_SEARCH_ROOTS"] = MEDIA  # where Subarr looks for the share (normally: everything mounted)
 # ------------------------------------------------------------------ fake Bazarr (same API as Bazarr 1.6)
-from fastapi import Form  # noqa: E402
+from fastapi import Form, Request  # noqa: E402
 B = {"history": [], "blacklist": set(), "downloads": 0}
 BAZARR_CANDS = {   # episode 14 (E04): a wrong one that scores higher, and the right one
     14: [{"provider": "opensubtitlescom", "subtitle": "bad-1", "score": 95, "language": "en", "forced": "False",
@@ -142,6 +142,15 @@ def bz_write(ep, cand):
 @mock.get("/bazarr/api/system/status")
 def b_status():
     return {"data": {"bazarr_version": "1.6.2"}}
+
+
+BAZARR_SERIES = {}   # Bazarr's series list: {sonarr series id: profileId}; missing -> unknown to Bazarr
+
+
+@mock.get("/bazarr/api/series")
+def bz_series(request: Request):
+    sid = int(request.query_params.get("seriesid[]"))
+    return {"data": [{"sonarrSeriesId": sid, "profileId": BAZARR_SERIES[sid]}] if sid in BAZARR_SERIES else []}
 
 
 @mock.get("/bazarr/api/providers/episodes")
@@ -636,6 +645,22 @@ with TestClient(app, base_url="http://localhost") as c:
     ids = engine.lookup_ep_ids("sonarr", db.q1("SELECT * FROM files WHERE app='sonarr' AND file_id=103"))
     check(bool(ids) and db.q1("SELECT ep_ids FROM files WHERE app='sonarr' AND file_id=103")["ep_ids"],
           f"missing episode IDs are looked up and kept -> {ids}")
+
+    # ---- Bazarr's search crashing (HTTP 500): explained in words
+    from app import bazarr as BZ
+    bz = BZ.Bazarr()
+    BAZARR_SERIES[1] = None
+    m = bz.explain_search_error("sonarr", 1, BZ.BazarrError("HTTP 500", 500))
+    check("no languages profile" in m, f"500 + no profile -> {m[:70]}")
+    BAZARR_SERIES.clear()
+    check("doesn't have this show" in bz.explain_search_error("sonarr", 1, BZ.BazarrError("HTTP 500", 500)),
+          "500 + show unknown to Bazarr")
+    check("path mappings" in bz.explain_search_error("sonarr", 1, BZ.BazarrError(
+        "Bazarr providers/episodes returned HTTP 500: Episode file not found. Path mapping issue?", 500)),
+          "500 + Bazarr can't find the file")
+    BAZARR_SERIES[1] = 2
+    check("System → Logs" in bz.explain_search_error("sonarr", 1, BZ.BazarrError("HTTP 500", 500)),
+          "500 otherwise -> points to Bazarr's logs")
 
     # ---- subtitle clean-up: only English (one regular, one SDH), other languages out
     def mux(tracks):

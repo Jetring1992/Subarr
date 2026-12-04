@@ -18,7 +18,9 @@ log = logging.getLogger("subarr.bazarr")
 
 
 class BazarrError(Exception):
-    pass
+    def __init__(self, msg, status=None):
+        super().__init__(msg)
+        self.status = status
 
 
 class Bazarr:
@@ -42,7 +44,7 @@ class Bazarr:
             raise BazarrError("Bazarr rejected the API key")
         if r.status_code >= 400:
             msg = r.text.strip().strip('"')[:200] if r.text else ""
-            raise BazarrError(f"Bazarr {path} returned HTTP {r.status_code}" + (f": {msg}" if msg else ""))
+            raise BazarrError(f"Bazarr {path} returned HTTP {r.status_code}" + (f": {msg}" if msg else ""), r.status_code)
         if not r.content:
             return None
         try:
@@ -64,6 +66,26 @@ class Bazarr:
         data = self._req("GET", f"providers/{kind}", params={key: media_id}, timeout=300) or {}
         out = data.get("data", []) if isinstance(data, dict) else []
         return sorted(out, key=lambda c: -(float(c.get("score") or 0)))
+
+    def explain_search_error(self, app, item_id, err):
+        """Bazarr's manual search crashed (HTTP 500): find the usual reason, in words you can act on."""
+        if "Path mapping" in str(err) or "file not found" in str(err).lower():
+            return ("Bazarr can't find the video file: check Bazarr's path mappings and that the folder is "
+                    "mounted in Bazarr's container (Bazarr → System → Status lists folders it can't reach)")
+        kind, key = ("series", "seriesid[]") if app == "sonarr" else ("movies", "radarrid[]")
+        what = "show" if app == "sonarr" else "movie"
+        try:
+            rows = (self._req("GET", kind, params={key: item_id}) or {}).get("data") or []
+        except BazarrError:
+            rows = None
+        if rows == []:
+            return (f"Bazarr doesn't have this {what} yet: let Bazarr sync with "
+                    f"{'Sonarr' if app == 'sonarr' else 'Radarr'} (Bazarr → System → Tasks), then try again")
+        if rows and not rows[0].get("profileId"):
+            return (f"this {what} has no languages profile in Bazarr, so Bazarr can't search for it: "
+                    f"open it in Bazarr, set a languages profile, then try again")
+        return (f"Bazarr hit an error searching for this {what} ({err}). Bazarr → System → Logs has the "
+                f"details; often it's a subtitle provider failing or Bazarr not being able to read the file")
 
     def download(self, app, series_id, media_id, cand):
         kind, key = self._kind(app)

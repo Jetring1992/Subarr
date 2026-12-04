@@ -724,7 +724,13 @@ class Engine:
                     current = None
                     new = changed(before)
                 if not new:
-                    cands = [c for c in b.candidates(app, media_id)
+                    try:
+                        found = b.candidates(app, media_id)
+                    except bazarr.BazarrError as e:
+                        if (e.status or 0) < 500:
+                            raise
+                        raise bazarr.BazarrError(b.explain_search_error(app, f["item_id"], e), e.status) from None
+                    cands = [c for c in found
                              if (c.get("language") or "").split(":")[0] == code2 and c.get("forced") != "True"
                              and f"{c.get('provider')}:{c.get('url') or c.get('release_info')}" not in tried]
                     if not cands:
@@ -775,7 +781,6 @@ class Engine:
                 current = path
             return give_up(f"tried {attempts}")
         except bazarr.BazarrError as e:
-            notes.append(str(e))
             return give_up(str(e))
 
     def strip_if_bad(self, app, f, local, src, bad=None):
