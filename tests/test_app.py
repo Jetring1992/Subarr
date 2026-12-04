@@ -631,6 +631,12 @@ with TestClient(app, base_url="http://localhost") as c:
     check(f1["status"] == "fixed", f"anime: re-timed and confirmed by timing -> {f1['status']}: {(f1['detail'] or '')[:160]}")
     c.post("/api/items/sonarr/1/anime", headers=H, json={"mode": "auto"})
 
+    # ---- files without stored episode IDs: looked up from Sonarr when Bazarr is asked
+    db.x("UPDATE files SET ep_ids=NULL WHERE app='sonarr' AND file_id=103")
+    ids = engine.lookup_ep_ids("sonarr", db.q1("SELECT * FROM files WHERE app='sonarr' AND file_id=103"))
+    check(bool(ids) and db.q1("SELECT ep_ids FROM files WHERE app='sonarr' AND file_id=103")["ep_ids"],
+          f"missing episode IDs are looked up and kept -> {ids}")
+
     # ---- subtitle clean-up: only English (one regular, one SDH), other languages out
     def mux(tracks):
         """E05 with these embedded subtitle tracks: [(cues, lang, title)]."""

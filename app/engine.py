@@ -652,6 +652,8 @@ class Engine:
             return self.refresh_item(app, f["item_id"])
         b = bazarr.Bazarr()
         ep_ids = db.jload(f.get("ep_ids"), []) or []
+        if app == "sonarr" and not ep_ids:
+            ep_ids = self.lookup_ep_ids(app, f)
         media_id = (ep_ids[0] if ep_ids else None) if app == "sonarr" else f["item_id"]
         local = settings.map_path(f["path"])
         target = languages.primary()
@@ -688,7 +690,7 @@ class Engine:
             self.refresh_item(app, f["item_id"])
 
         if media_id is None:
-            return give_up("Subarr doesn't know this episode's Sonarr ID yet; sync the library")
+            return give_up("Sonarr doesn't list an episode for this file")
         ch, err = self.choose(local, self.dub_info(app, f))
         if err:
             return give_up(err)
@@ -932,6 +934,19 @@ class Engine:
         db.log("info", f"Queued a new subtitle for {name}", f"Because {why}.", app,
                (db.q1("SELECT item_id FROM files WHERE app=? AND file_id=?", (app, file_id)) or {}).get("item_id"),
                file_id)
+
+    @staticmethod
+    def lookup_ep_ids(app, f):
+        """Ask Sonarr which episode(s) a file is (rows from before Subarr kept episode IDs, or a missed sync)."""
+        try:
+            ids = sorted(e["id"] for e in arr.client(app).episodes(f["item_id"])
+                         if e.get("episodeFileId") == f["file_id"] and e.get("id"))
+        except Exception as e:  # noqa: BLE001
+            log.warning("Couldn't look up episode IDs for file %s: %s", f["file_id"], e)
+            return []
+        if ids:
+            db.x("UPDATE files SET ep_ids=? WHERE app=? AND file_id=?", (json.dumps(ids), app, f["file_id"]))
+        return ids
 
     def job_generate_now(self, app, file_id, model=None, regen=False):
         self.job_generate(app, file_id, manual=True, model=model, regen=regen)
