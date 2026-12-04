@@ -736,6 +736,31 @@ with TestClient(app, base_url="http://localhost") as c:
     check([t["lang"] for t in M.probe(eps[5])["subs"]] == ["eng", "spa"], "Keep everything leaves the tracks alone")
     check(c.get("/api/peer/subs_policy", headers={"X-Api-Key": key}).json()["keep_all"] is True, "policy says keep all")
 
+    # "Remove other subtitles" button: only the one that checked out stays, untagged included
+    mux([(truth, "eng", ""), (spa, "und", ""), (truth, "eng", "English SDH")])
+    c.post("/api/files/check", headers=H, json={"app": "sonarr", "ids": [105]})
+    drain()
+    check(fstat(5)["status"] == "in_sync", "button test: English checked out")
+    r = c.post("/api/files/cleanup", headers=H, json={"app": "sonarr", "ids": [105]})
+    drain()
+    left = [(t["lang"], t["sdh"]) for t in M.probe(eps[5])["subs"]]
+    check(r.status_code == 200 and left == [("eng", False)], f"Remove other subtitles keeps only the checked one -> {left}")
+    check("Remove other subtitles" in c.get("/item/sonarr/1").text, "the button is on the page")
+
+    # automatic: two English files next to the video -> the one that checked out stays
+    c.post("/api/settings", headers=H, json={"subs_only_mine": True})
+    mux([(truth, "eng", "")])
+    for ext in (".en.srt", ".eng.srt"):
+        with open(stem[5] + ext, "w") as fh:
+            fh.write(fixtures.srt(truth))
+    c.post("/api/files/check", headers=H, json={"app": "sonarr", "ids": [105]})
+    drain()
+    side = sorted(fn for fn in os.listdir(SHOW) if fn.startswith("Test Show - S01E05") and fn.endswith(".srt"))
+    emb = [t["lang"] for t in M.probe(eps[5])["subs"]]
+    check(fstat(5)["status"] == "in_sync" and len(side) == 1 and emb == [],
+          f"duplicate English files and track removed once one checked out -> files {side}, tracks {emb}")
+    c.post("/api/settings", headers=H, json={"subs_only_mine": False})
+
 shutil.rmtree(MEDIA, ignore_errors=True)
 shutil.rmtree(CFG, ignore_errors=True)
 print("ALL PASSED" if ok else "SOME TESTS FAILED")

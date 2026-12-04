@@ -11,11 +11,18 @@ It's on by default (Settings → *Keep only my language's subtitles*) and applie
 | Subtitles in other languages, embedded in the video | Yes |
 | Subtitle files in other languages next to the video (`.es.srt`, `.fr.srt`) | Yes, moved to `.subarr-backup` |
 | Languages listed in *Also keep subtitles in* (e.g. `Japanese` for anime) | No |
-| Untagged subtitles (no language set) | No: there's no telling what they are |
+| Untagged embedded tracks | No: there's no telling what they are |
+| Untagged files next to the video (`Show.srt`) | Treated as your language when *Treat subtitle files with no language in the name as your language* is on |
 | Extra embedded SDH or forced tracks in your language | All but one (the one Subarr checked, else the default, else text before picture) |
-| Extra regular tracks in your language | Only once one has **checked out**. Then the others go, including a bad embedded track Subarr replaced with a fixed or new file. Until then they all stay |
+| Extra regular subtitles in your language (tracks or files) | Only once one has **checked out**. Then the others go, including a bad one Subarr replaced with a fixed or new file. Until then they all stay |
 
 Forced subtitles in your language are kept: they translate foreign-language scenes in English films.
+
+## The "Remove other subtitles" button
+
+On an episode or movie whose subtitle checked out, **Remove other subtitles** keeps only that one subtitle and removes everything else: other languages, SDH, forced, untagged tracks and stray files. Show and season headers have **Remove other subtitles (n)** for every file that checked out. It works whether or not the automatic clean-up is on, and the originals are kept for Restore.
+
+Use it when a player keeps picking the wrong subtitle, e.g. an untagged track from another episode.
 
 ## How
 

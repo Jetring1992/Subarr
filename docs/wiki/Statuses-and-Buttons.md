@@ -27,12 +27,13 @@
 - **Try Bazarr:** download Bazarr's subtitles one by one, best score first, and keep the first that checks out.
 - **Generate ▾:** make a new subtitle with Whisper. Pick the model, or use the default from Settings.
 - **Regenerate ▾:** for generated subtitles, make it again with another model (the next bigger one is suggested).
+- **Remove other subtitles:** keep only the subtitle that checked out; every other one goes (originals kept). See [[Subtitle Clean-up]].
 - **Restore original:** put back what was there before Subarr changed anything.
 - **Ignore:** leave the file alone from now on.
 
 ## On a show or season
 
-**Check all**, **Fix all (n)**, **Try Bazarr all (n)**, **Generate all (n) ▾** and **Regenerate all (n) ▾**. Each only touches the files it applies to (Fix: out of sync; Bazarr and Generate: missing or can't be fixed). **Expand all / Collapse all** opens every season.
+**Check all**, **Fix all (n)**, **Try Bazarr all (n)**, **Generate all (n) ▾**, **Regenerate all (n) ▾** and **Remove other subtitles (n)**. Each only touches the files it applies to (Fix: out of sync; Bazarr and Generate: missing or can't be fixed). **Expand all / Collapse all** opens every season.
 
 The **Names & words for Whisper** box keeps spellings Whisper should use for this show. The **Anime** card switches [[Anime]] handling between Auto, Always and Never.
 

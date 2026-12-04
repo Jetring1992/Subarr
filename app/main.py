@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from . import arr, asr, auth, bazarr, db, languages, notify, peer, settings, vocab
 from .engine import engine
 
-__version__ = "0.12.2"
+__version__ = "0.13.0"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -197,7 +197,7 @@ def job_label(job):
         return ""
     names = {"full_scan": "Syncing library", "check": "Checking", "check_now": "Checking", "fix_now": "Fixing",
              "generate": "Generating", "generate_now": "Generating", "sync_item": "Syncing", "restore": "Restoring",
-             "tidy": "Tidying subtitles"}
+             "tidy": "Tidying subtitles", "tidy_now": "Removing other subtitles"}
     lab = names.get(job[0], job[0])
     if len(job) >= 3 and job[0] != "sync_item":
         f = db.q1("SELECT f.label, i.title, f.app FROM files f JOIN items i ON i.app=f.app AND i.item_id=f.item_id "
@@ -452,7 +452,8 @@ def item_page(request: Request, app_name: str, item_id: int):
         return {"regen": [f["file_id"] for f in fs if f.get("ours") and f["status"] in ("generated", "fixed")],
                 "all": [f["file_id"] for f in fs],
                 "fix": [f["file_id"] for f in fs if f["status"] in RESYNC],
-                "gen": [f["file_id"] for f in fs if f["status"] in NEEDS_NEW]}
+                "gen": [f["file_id"] for f in fs if f["status"] in NEEDS_NEW],
+                "good": [f["file_id"] for f in fs if f["status"] in ("in_sync", "fixed", "replaced", "generated", "trusted")]}
     bulk = {k: groups(v) for k, v in seasons.items()}
     bulk["show"] = groups(files)
     log = db.q("SELECT * FROM activity WHERE app=? AND item_id=? ORDER BY id DESC LIMIT 30", (app_name, item_id))
@@ -707,6 +708,10 @@ async def api_files(request: Request, action: str):
             db.x("UPDATE files SET status='bazarr_queued', detail='Asking Bazarr for a better subtitle.' "
                  "WHERE app=? AND file_id=?", (app_name, fid))
             engine.enqueue("bazarr_now", app_name, fid, False)
+        elif action == "cleanup":
+            if dry:
+                return JSONResponse({"error": "Dry run is on: turn it off in Settings to change files."}, 400)
+            engine.enqueue("tidy_now", app_name, fid)
         elif action == "ignore":
             db.x("UPDATE files SET status='ignored', detail='Left alone by you. Press Check to look at it again.' "
                  "WHERE app=? AND file_id=?", (app_name, fid))

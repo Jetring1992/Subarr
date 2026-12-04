@@ -82,7 +82,7 @@ class Engine:
         threading.Thread(target=self._worker, daemon=True, name="subarr-worker").start()
         threading.Thread(target=self._scheduler, daemon=True, name="subarr-scheduler").start()
 
-    URGENT = ("restore", "fix_now", "check_now", "generate_now", "sync_item", "bazarr_now")
+    URGENT = ("tidy_now", "restore", "fix_now", "check_now", "generate_now", "sync_item", "bazarr_now")
     SYNC = ("full_scan", "survey_item")  # talking to Sonarr/Radarr is cheap: not limited by the schedule
     HEAVY = ("generate",)
 
@@ -826,75 +826,89 @@ class Engine:
                 continue  # done, or Dubbarr took it on in the last day
             self.enqueue("tidy", app, f["file_id"])
 
-    def tidy_plan(self, f, local):
+    def tidy_plan(self, f, local, everything=False):
         """What to remove so only your language's subtitles stay (plus "also keep" languages):
         one regular, one SDH, one forced. Returns (embedded [(track, why)], sidecars [(file, why)]).
 
-        * Other languages: embedded tracks and files next to the video. Untagged ones are kept.
-        * Your language: once Subarr has a subtitle that checked out, other regular tracks of your language
-          are duplicates (or the bad one it replaced) and go. Without one that checked out, they all stay:
-          there's no telling which works. SDH and forced: one embedded track each, the checked one first."""
+        * Other languages: embedded tracks and files next to the video. Untagged embedded tracks are kept;
+          an untagged file counts as your language when that setting is on.
+        * Your language: once Subarr has a subtitle that checked out, every other regular one (embedded or a
+          file) is a duplicate, or the bad one it replaced, and goes. Without one that checked out, they all
+          stay: there's no telling which works. SDH and forced: one each (a file first, else the checked or
+          default track).
+        * everything (the "Remove other subtitles" button): keep only the subtitle that checked out."""
         info = media.probe(local)
         if not info:
             return [], []
         keep, target = self.keep_langs(), languages.primary()
         src = db.jload(f.get("source"), {}) or {}
         good = f["status"] in OK_STATES
-        emb, side = [], []
-
-        def label(s):
-            return languages.name(s["lang"]) + (" forced" if s.get("forced") else "") + (" SDH" if s.get("sdh") else "")
-
-        def role(s):
-            return "forced" if s.get("forced") else "sdh" if s.get("sdh") else "regular"
-
-        mine = {}
-        for s in info["subs"]:
-            if s["lang"] and s["lang"] not in keep:
-                emb.append((s, f"{label(s)} subtitles"))
-            elif s["lang"] == target:
-                mine.setdefault(role(s), []).append(s)
-        good_role = None
-        for sc in media.sidecars(local):
-            if sc["lang"] and sc["lang"] not in keep:
-                side.append((sc, f"{label(sc)} subtitle file"))
-            elif good and src.get("kind") == "sidecar" and os.path.realpath(sc["path"]) == os.path.realpath(src.get("path") or ""):
-                good_role = role(sc)
         checked_n = src.get("n") if good and src.get("kind") in ("embedded", "image") else None
-        if checked_n is not None:
-            good_role = next((role(s) for s in info["subs"] if s["n"] == checked_n), None)
-        for r, tracks in mine.items():
-            checked = [s for s in tracks if s["n"] == checked_n]
-            if r == "regular" and good_role != "regular":
-                continue  # no regular track that checked out: leave them all
-            if r == good_role:
-                keepers = checked  # the one that checked out (a file next to the video: none of these)
-            elif len(tracks) > 1:
-                keepers = [checked[0] if checked else
-                           sorted(tracks, key=lambda s: (not s["default"], not s.get("text"), s["n"]))[0]]
-            else:
-                continue
-            emb += [(s, f"extra {label(s)} subtitles") for s in tracks if s not in keepers]
-        return emb, side
+        checked_path = os.path.realpath(src.get("path") or "") if good and src.get("kind") == "sidecar" else None
+        assume = settings.get("assume_untagged_sidecar")
+        entries = [("emb", s, s["lang"]) for s in info["subs"]]
+        entries += [("side", sc, sc["lang"] or (target if assume else "")) for sc in media.sidecars(local)]
 
-    def job_tidy(self, app, file_id):
+        def label(lang, x):
+            return ((languages.name(lang) if lang else "untagged") + (" forced" if x.get("forced") else "")
+                    + (" SDH" if x.get("sdh") else ""))
+
+        def why(kind, x, lang, extra=""):
+            return (f"{extra}{label(lang, x)} subtitles" if kind == "emb"
+                    else f"{extra}{label(lang, x)} subtitle file ({os.path.basename(x['path'])})")
+
+        def is_checked(kind, x):
+            return (x["n"] == checked_n) if kind == "emb" else (os.path.realpath(x["path"]) == checked_path)
+
+        drop = []
+        if everything:
+            if good and (checked_n is not None or checked_path):
+                drop = [(k, x, why(k, x, lang)) for k, x, lang in entries if not is_checked(k, x)]
+        else:
+            mine = {}
+            for k, x, lang in entries:
+                if lang and lang not in keep:
+                    drop.append((k, x, why(k, x, lang)))
+                elif lang == target:
+                    role = "forced" if x.get("forced") else "sdh" if x.get("sdh") else "regular"
+                    mine.setdefault(role, []).append((k, x))
+            good_role = next((r for r, xs in mine.items() for k, x in xs if is_checked(k, x)), None)
+            for role, xs in mine.items():
+                checked = [(k, x) for k, x in xs if is_checked(k, x)]
+                if role == "regular" and good_role != "regular":
+                    continue  # no regular subtitle that checked out: leave them all
+                if checked:
+                    keepers = checked
+                elif len(xs) > 1:
+                    keepers = [sorted(xs, key=lambda e: (e[0] != "side", not e[1].get("default"),
+                                                         not e[1].get("text"), e[1].get("n", 0), e[1].get("path", "")))[0]]
+                else:
+                    continue
+                drop += [(k, x, why(k, x, target, "extra ")) for k, x in xs if (k, x) not in keepers]
+        return ([(x, w) for k, x, w in drop if k == "emb"], [(x, w) for k, x, w in drop if k == "side"])
+
+    def job_tidy_now(self, app, file_id):
+        """The "Remove other subtitles" button: keep only the subtitle that checked out."""
+        return self.job_tidy(app, file_id, everything=True)
+
+    def job_tidy(self, app, file_id, everything=False):
         f = db.q1("SELECT * FROM files WHERE app=? AND file_id=?", (app, file_id))
-        if not f or not settings.get("subs_only_mine") or settings.get("dry_run") or f["status"] not in self.TIDY_STATES:
+        if not f or settings.get("dry_run") or f["status"] not in (OK_STATES if everything else self.TIDY_STATES):
             return
         item = db.q1("SELECT * FROM items WHERE app=? AND item_id=?", (app, f["item_id"])) or {}
-        if not item.get("enabled"):
+        if not everything and (not settings.get("subs_only_mine") or not item.get("enabled")):
             return
         local = settings.map_path(f["path"])
         sig = local_sig(local)
         if not sig:
             return
         name = f"{item.get('title', '?')} {f['label'] if app == 'sonarr' else ''}".strip()
-        emb, side = self.tidy_plan(f, local)
+        emb, side = self.tidy_plan(f, local, everything)
         done, notes, handed = [], [], False
         for sc, why in side:
             try:
                 writer.remove_sidecar(app, f["item_id"], file_id, sc["path"], why)
-                done.append(f"{why} ({os.path.basename(sc['path'])})")
+                done.append(f"moved {why} to the backup folder")
             except OSError as e:
                 notes.append(f"kept {os.path.basename(sc['path'])}: {e}")
         if emb:
@@ -921,6 +935,8 @@ class Engine:
                 upd["source"] = json.dumps(src)
         db.x("UPDATE files SET " + ", ".join(f"{k}=?" for k in upd) + " WHERE app=? AND file_id=?",
              (*upd.values(), app, file_id))
+        if everything and not (done or notes):
+            done.append("there were no other subtitles")
         if done or notes:
             db.log("info" if not notes else "error", f"Tidied subtitles: {name}", "; ".join(done + notes).capitalize() + ".",
                    app, f["item_id"], file_id)
