@@ -54,7 +54,7 @@
     <span class="sub">{{ files|length }} file{{ 's' if files|length != 1 }}</span>
     {% if app_name == 'sonarr' %}<span class="sacts">{{ bulkbtns(bulk[season], ('Specials' if season == 0 else 'Season ' ~ season), True) }}</span>{% endif %}</summary>
   <div class="tablewrap">
-  <table>
+  <table class="eps">
     <thead><tr>{% if app_name == 'sonarr' %}<th>Episode</th>{% endif %}<th>Status</th><th>What Subarr found</th><th></th></tr></thead>
     <tbody>
     {% for f in files %}
@@ -75,7 +75,7 @@
           </tbody></table>
         </details>{% endif %}
       </td>
-      <td style="white-space:nowrap;text-align:right">
+      <td class="eacts">
         {% set ids = '{"app":"' ~ app_name ~ '","ids":[' ~ f.file_id ~ ']}' %}
         <button class="btn sm" data-post="/api/files/check" data-body='{{ ids }}'>Check</button>
         {% if f.status == 'out_of_sync' %}<button class="btn sm pri" data-post="/api/files/fix" data-body='{{ ids }}'>Fix</button>{% endif %}

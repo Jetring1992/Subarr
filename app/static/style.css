@@ -101,9 +101,9 @@ details.season>summary .cdot{margin-right:0}
 .hero-in{position:relative;z-index:2;display:flex;gap:28px;padding:28px;align-items:flex-start}
 .hero-poster{flex:none;width:210px;aspect-ratio:2/3;object-fit:cover;border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.5);background:#1a1d22}
 .hero-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:14px}
-.hero-top{display:flex;align-items:center;gap:14px}
+.hero-top{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .hero-top h1{font-size:40px;font-weight:300;letter-spacing:-.01em;line-height:1.1}
-.hero-actions{margin-left:auto;display:flex;gap:10px;align-items:center}
+.hero-actions{margin-left:auto;display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end;max-width:100%}
 .icon-btn{width:44px;height:44px;border-radius:99px;display:inline-flex;align-items:center;justify-content:center;background:#e6e8eb;color:#111}
 .icon-btn:hover{background:#fff;color:#000}
 .mon-btn{flex:none;border:0;background:transparent;color:#e6e8eb;cursor:pointer;padding:4px;border-radius:8px}
@@ -241,7 +241,7 @@ body.selecting .poster:has(.pcheck:checked) .img{outline:3px solid var(--accent)
 .tri.gen{border-width:10px 10px 0 0;border-color:#eb5757 transparent transparent transparent}
 .flagtag{display:inline-flex;align-items:center;font-size:12px;margin:4px 8px 0 0;color:var(--muted)}
 .flagtag.resync{color:#f2b27a}.flagtag.gen{color:#f08a8a}
-.srow summary .sacts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.srow summary .sacts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;min-width:0;max-width:100%}
 .seasonbar{display:flex;justify-content:flex-end;margin-bottom:-6px}
 
 .tbmenu.regen{display:inline-block;position:relative;vertical-align:middle}
@@ -274,3 +274,14 @@ a.chip{text-decoration:none}
 .iconbtn:hover{background:#262b33;color:#fff}
 .iconbtn.danger:hover{color:#f08a8a;border-color:#5a2a2a}
 .iconbtn:focus-visible{outline:2px solid #7fd8c0;outline-offset:1px}
+
+/* episode rows: buttons wrap instead of running off the right edge; on phones each row stacks */
+table.eps td.eacts{text-align:right}
+table.eps td.eacts>*{margin:2px 0}
+@media (max-width:800px){
+  table.eps thead{display:none}
+  table.eps tr{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;padding:12px 0;border-bottom:1px solid var(--line)}
+  table.eps td{border:0;padding:2px 12px}
+  table.eps td:nth-child(3){grid-column:1/-1;max-width:none!important}
+  table.eps td.eacts{grid-column:1/-1;text-align:left;white-space:normal}
+}
