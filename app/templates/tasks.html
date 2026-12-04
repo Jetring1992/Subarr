@@ -24,7 +24,8 @@
   {% endif %}
 </section>
 
-{% for l in t.lanes %}
+{% set idle = t.lanes|selectattr('total', 'equalto', 0)|map(attribute='title')|list %}
+{% for l in t.lanes if l.total %}
 <section class="card pad" style="margin-top:16px">
   <div class="bar" style="margin:0 0 6px">
     <h2 style="margin:0">{{ l.title }} · {{ l.total }}</h2>
@@ -56,8 +57,10 @@
       {% endfor %}</tbody>
     </table></div>
     {% if l.total > l.jobs|length %}<p class="sub" style="margin:8px 0 0">…and {{ l.total - l.jobs|length }} more.</p>{% endif %}
-  {% else %}<p class="sub" style="margin:0">Nothing waiting.</p>{% endif %}
+  {% endif %}
 </section>
 {% endfor %}
+{% if not t.queued %}<section class="card pad" style="margin-top:16px"><h2 style="margin:0 0 6px">Waiting · 0</h2><p class="sub" style="margin:0">Nothing waiting.</p></section>
+{% elif idle %}<p class="sub" style="margin-top:12px">Nothing waiting in: {{ idle|join(', ') }}.</p>{% endif %}
 <p class="sub" style="margin-top:12px">The queue isn't kept across restarts, except generations, which pick up again. Cancelled generations and Bazarr requests put the file back to how it was.</p>
 {% endblock %}
