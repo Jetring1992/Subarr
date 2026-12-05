@@ -9,17 +9,17 @@ import os
 import shutil
 import time
 
-from . import db, languages, media, peer, settings
+from . import db, languages, media, peer
 
 log = logging.getLogger("subarr.writer")
 BACKUP_DIR = ".subarr-backup"
 
 
-def target_path(video, lang, ext, tag=None):
+def target_path(video, lang, ext):
+    """Show.en.srt: the name Bazarr, Plex, Jellyfin and Emby all read the language from. (An extra word, as in
+    Show.en.subarr.srt, makes Bazarr think the subtitle is missing and download another one.)"""
     stem = os.path.splitext(video)[0]
-    tag = (settings.get("output_tag") or "").strip() if tag is None else tag
-    parts = [stem, languages.file_code(lang)] + ([tag] if tag else []) + [ext]
-    return ".".join(parts)
+    return ".".join([stem, languages.file_code(lang), ext])
 
 
 def writable(path):

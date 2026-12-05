@@ -120,6 +120,11 @@ class Bazarr:
             did.append(f"set its Bazarr languages profile to “{prof.get('name') or prof['profileId']}”")
         return " and ".join(did)
 
+    def scan_disk(self, app, item_id):
+        """Ask Bazarr to re-read the subtitle files of a show/movie, so it sees what Subarr wrote or removed."""
+        kind, key = ("series", "seriesid") if app == "sonarr" else ("movies", "radarrid")
+        self._req("PATCH", kind, data={key: item_id, "action": "scan-disk"})
+
     def explain_search_error(self, app, item_id, err):
         """Bazarr's manual search crashed (HTTP 500): find the usual reason, in words you can act on."""
         if "Path mapping" in str(err) or "file not found" in str(err).lower():

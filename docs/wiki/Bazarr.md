@@ -6,6 +6,25 @@ Human-made subtitles are better than generated ones, so when a subtitle can't be
 
 Settings → **Bazarr**: Bazarr's URL (e.g. `http://192.168.1.10:6767`) and API key (Bazarr → Settings → General → Security). Press **Test**, then **Save**. *Ask Bazarr for a better subtitle first* must be on (it is by default).
 
+## Setting up Bazarr to work with Subarr
+
+A checklist. Everything here is in Bazarr's own settings: nothing in Bazarr has to be modified.
+
+1. **Subarr and Bazarr see the same files.** In Bazarr → *System → Status*, no root folder should be listed as inaccessible. Fix any that are in Bazarr's path mappings or container volumes. Subarr writes subtitles next to the video; if Bazarr can't reach that folder, it can't see them.
+2. **Every show and movie has a languages profile.** Bazarr ignores titles without one: it shows *0 missing subtitles* and an empty Subtitles column, and its manual search fails. Set them in bulk with *Mass Edit* on Bazarr's Series and Movies pages. **Try Bazarr** in Subarr also sets one when it's missing (see below).
+3. **The profile is just your language** (e.g. English, plus English SDH if you want it). Languages in the profile that Subarr's clean-up removes would just be downloaded again by Bazarr. If you keep another language on purpose, add it to Subarr's *Also keep subtitles in*.
+4. **Re-index after big changes.** Bazarr → *System → Tasks* → run **Index All Existing Episodes Subtitles** and **Index All Existing Movies Subtitles**, and let them finish. Subarr also asks Bazarr to re-read a show's subtitles about half a minute after it writes or removes one.
+
+### How to tell it's working
+
+On a show's page in Bazarr, the EN badge for each episode is **purple** when Bazarr counts an English subtitle as present, and **yellow** when it thinks it's missing. An episode where Subarr has a good subtitle should be purple. Yellow there means Bazarr can't see or doesn't recognise the file: check the folder (step 1) and the file name below.
+
+### File names
+
+Subarr writes `Show - S01E01.en.srt` (`.en.ass` / `.en.vtt` to keep styling), the name Bazarr, Plex, Jellyfin and Emby all read the language from. Up to version 0.15, Subarr had an optional extra name (`Show.en.subarr.srt`). Bazarr doesn't recognise that, so it reports the subtitle missing and downloads another. That option is gone. On the first start of 0.16, files written that way are renamed to `Show.en.srt` once. If a `Show.en.srt` was already there, Subarr keeps the one it verified and moves the other to the backup folder, where Restore can bring it back. Bazarr is then asked to re-read those shows.
+
+You don't need to patch Bazarr for Subarr. If you edited Bazarr's code to accept `.subarr.srt` names, that edit is no longer needed, and a Bazarr update removes it anyway.
+
 ## Shows Bazarr isn't set up for
 
 Bazarr only searches shows and movies that have a **languages profile**. When you press **Try Bazarr** (or Subarr asks on its own) and Bazarr doesn't have the title, or it has no profile, Subarr first:

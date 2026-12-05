@@ -6,7 +6,7 @@ Subarr checks whether the subtitles in your Sonarr and Radarr library actually l
 
 It works alongside Bazarr: Bazarr finds and downloads subtitles, and Subarr makes sure they're in sync.
 
-📖 **[Wiki](https://github.com/Jetring1992/Subarr/wiki)**: install guides, how checking works, every setting, troubleshooting. 💬 **[Discussions](https://github.com/Jetring1992/Subarr/discussions)** for questions and ideas.
+📖 **[Wiki](https://github.com/Jetring1992/Subarr/wiki)** (start with [Setting up Bazarr](https://github.com/Jetring1992/Subarr/wiki/Bazarr#setting-up-bazarr-to-work-with-subarr) if you use Bazarr): install guides, how checking works, every setting, troubleshooting. 💬 **[Discussions](https://github.com/Jetring1992/Subarr/discussions)** for questions and ideas.
 
 - **Checks sync by listening.** At 5 spots spread through each file, Subarr compares *when people talk* with *when the subtitle shows their lines*.
 - **Fixes timing.** It handles three cases:

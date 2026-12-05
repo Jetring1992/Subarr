@@ -31,7 +31,6 @@ DEFAULTS = {
     "subs_only_mine": True,
     "subs_also_keep": "",
     "remove_bad_embedded": False,      # remux out an embedded track that was out of sync (sidecar written instead)
-    "output_tag": "",                  # extra name part for files Subarr writes, e.g. "subarr" -> Show.en.subarr.srt
     # bazarr: try a better human-made subtitle before generating
     "bazarr_url": "",
     "bazarr_api_key": "",

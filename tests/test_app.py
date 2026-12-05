@@ -162,8 +162,13 @@ def bz_profiles():
     return BAZARR_PROFILES
 
 
+BAZARR_SCANS = []
+
+
 @mock.patch("/bazarr/api/series")
 def bz_series_action(seriesid: int = Form(...), action: str = Form(...)):
+    if action == "scan-disk":
+        BAZARR_SCANS.append(seriesid)
     if action == "sync":
         BAZARR_SERIES.setdefault(seriesid, None)
     return Response(status_code=204)
@@ -681,6 +686,31 @@ with TestClient(app, base_url="http://localhost") as c:
         msg = str(e)
     check("no languages profile with your language" in msg, "no profile with your language: says so")
 
+    # ---- files written with an extra name (Show.en.Subarr.srt): renamed once so Bazarr sees them
+    settings.set("output_tag", "Subarr")
+    tagged, plain = stem[6] + ".en.Subarr.srt", stem[6] + ".en.srt"
+    with open(tagged, "w") as fh:
+        fh.write(fixtures.srt(truth))
+    with open(plain, "w") as fh:
+        fh.write(fixtures.srt(other))
+    f6 = fstat(6)
+    db.x("UPDATE files SET source=? WHERE app='sonarr' AND file_id=106",
+         (json.dumps({"kind": "sidecar", "path": tagged, "written": tagged, "lang": "eng"}),))
+    BAZARR_SCANS.clear()
+    n = engine.rename_tagged_files()
+    with open(plain) as fh:
+        now_text = fh.read()
+    src6 = json.loads(fstat(6)["source"])
+    check(n == 1 and not os.path.exists(tagged) and now_text == fixtures.srt(truth) and src6["written"] == plain,
+          f"Show.en.Subarr.srt renamed to Show.en.srt, Subarr's version kept -> {n}, {src6.get('written')}")
+    check(any(".en.srt" in fn for fn in os.listdir(os.path.join(SHOW, ".subarr-backup"))) and BAZARR_SCANS == [1],
+          f"the other .en.srt went to the backup; Bazarr asked to re-read the show -> {BAZARR_SCANS}")
+    check(settings.get("output_tag") == "" and engine.rename_tagged_files() == 0, "only once")
+    from app import writer as WR
+    check(WR.target_path("/m/Show - S01E01.mkv", "eng", "srt") == "/m/Show - S01E01.en.srt", "new files: Show.en.srt")
+    db.x("UPDATE files SET source=? WHERE app='sonarr' AND file_id=106", (f6["source"],))
+    os.remove(plain)
+
     # ---- Bazarr's search crashing (HTTP 500): explained in words
     BAZARR_SERIES[1] = None
     m = bz.explain_search_error("sonarr", 1, BZ.BazarrError("HTTP 500", 500))
@@ -732,7 +762,7 @@ with TestClient(app, base_url="http://localhost") as c:
           f"after clean-up the verdict stands, no re-check -> {f5['status']}")
     drain()
     check(db.q1("SELECT COUNT(*) n FROM activity WHERE title LIKE 'Tidied subtitles%'")["n"] == 1,
-          "cleaned up once, not again")
+          f"cleaned up once, not again -> {[dict(r) for r in db.q("SELECT title, message FROM activity WHERE title LIKE 'Tidied subtitles%'")]}")
     key = settings.get("api_key")
     pol = c.get("/api/peer/subs_policy", headers={"X-Api-Key": key}).json()
     check(pol == {"keep_all": False, "languages": ["eng"]}, f"policy for Dubbarr -> {pol}")

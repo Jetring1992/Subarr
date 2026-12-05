@@ -446,6 +446,98 @@ class Engine:
         if "status" in kw or "source" in kw:
             self.count_extras(app, file_id)
 
+    # ------------------------------------------------------------- telling other apps
+    _scan_due = {}
+    _scan_lock = threading.Lock()
+
+    def media_changed(self, app, f):
+        """Subarr wrote or removed a subtitle: Plex/Jellyfin refresh the item, and Bazarr re-reads that show's
+        subtitles (once per show, half a minute after the last change, so a bulk run is one scan)."""
+        plex.refresh(f["path"])
+        if not self.bazarr_on():
+            return
+        key = (app, f["item_id"])
+        with self._scan_lock:
+            first = key not in self._scan_due
+            self._scan_due[key] = time.time() + 30
+        if first:
+            threading.Thread(target=self._bazarr_scan_later, args=key, daemon=True).start()
+
+    def _bazarr_scan_later(self, app, item_id):
+        while True:
+            with self._scan_lock:
+                wait = self._scan_due[(app, item_id)] - time.time()
+                if wait <= 0:
+                    del self._scan_due[(app, item_id)]
+                    break
+            time.sleep(min(wait, 5))
+        try:
+            bazarr.Bazarr().scan_disk(app, item_id)
+        except Exception as e:  # noqa: BLE001 - only a courtesy
+            log.info("Bazarr scan for %s %s didn't work: %s", app, item_id, e)
+
+    def rename_tagged_files(self):
+        """Up to 0.15, Subarr could add an extra word to the files it wrote (Show.en.Subarr.srt). Bazarr then
+        thinks the subtitle is missing. Once: rename them to Show.en.srt, keeping the one Subarr verified."""
+        tag = (settings.get("output_tag") or "").strip()
+        if not tag:
+            return 0
+        pat = re.compile(r"^\.([A-Za-z]{2,3}(?:-[A-Za-z]{2})?)\." + re.escape(tag) + r"\.(srt|ass|ssa|vtt)$", re.I)
+        renamed, items = 0, set()
+        for f in db.q("SELECT * FROM files"):
+            local = settings.map_path(f["path"])
+            folder, stem = os.path.dirname(local), os.path.splitext(os.path.basename(local))[0]
+            try:
+                names = os.listdir(folder)
+            except OSError:
+                continue
+            src = db.jload(f.get("source"), {}) or {}
+            for name in names:
+                if not name.startswith(stem + "."):
+                    continue
+                m = pat.match(name[len(stem):])
+                if not m:
+                    continue
+                old = os.path.join(folder, name)
+                new = os.path.join(folder, f"{stem}.{m.group(1)}.{m.group(2)}")
+                try:
+                    if os.path.exists(new):
+                        with open(old, "rb") as a, open(new, "rb") as b:
+                            same = a.read() == b.read()
+                        if same:
+                            writer.backup(old)          # an identical copy: keep just one
+                            old = None
+                        else:                           # the tagged one is Subarr's: it wins, the other is kept
+                            writer.remove_sidecar(f["app"], f["item_id"], f["file_id"], new,
+                                                  "replaced by Subarr's own subtitle when it dropped the extra name")
+                    if old:
+                        os.rename(old, new)
+                except OSError as e:
+                    log.warning("couldn't rename %s: %s", name, e)
+                    continue
+                renamed += 1
+                items.add((f["app"], f["item_id"]))
+                old_full = os.path.join(folder, name)
+                changed = False
+                for k in ("written", "path"):
+                    if src.get(k) and os.path.realpath(src[k]) == os.path.realpath(old_full):
+                        src[k], changed = new, True
+                if changed:
+                    db.x("UPDATE files SET source=? WHERE app=? AND file_id=?", (json.dumps(src), f["app"], f["file_id"]))
+                db.x("UPDATE changes SET path=? WHERE path=?", (new, old_full))
+        settings.set("output_tag", "")
+        if renamed:
+            db.log("info", f"Renamed {renamed} subtitle file(s) to the standard name",
+                   f"Files like Show.en.{tag}.srt are now Show.en.srt, so Bazarr and players recognise them. "
+                   "Bazarr was asked to re-read those shows.")
+            if self.bazarr_on():
+                for app, item_id in items:
+                    try:
+                        bazarr.Bazarr().scan_disk(app, item_id)
+                    except Exception:  # noqa: BLE001
+                        pass
+        return renamed
+
     def repair_removed_written(self):
         """0.13-0.15 bug: clean-up could treat the subtitle Subarr wrote (re-timed etc.) as an extra and move it
         to the backup folder, keeping the bad track it replaced. Put those files back and tidy again."""
@@ -475,10 +567,11 @@ class Engine:
     def _backfill_extras(self):
         """Files checked before Subarr counted other subtitles: count them once, slowly, in the background."""
         time.sleep(30)
-        try:
-            self.repair_removed_written()
-        except Exception:  # noqa: BLE001
-            log.exception("repair failed")
+        for fix in (self.rename_tagged_files, self.repair_removed_written):
+            try:
+                fix()
+            except Exception:  # noqa: BLE001
+                log.exception("%s failed", fix.__name__)
         if settings.get("_extras_counted_v") != 2:
             db.x("UPDATE files SET extras=NULL")   # counted by 0.15.0's rule: count again
             settings.set("_extras_counted_v", 2)
@@ -792,7 +885,7 @@ class Engine:
                   source=json.dumps({**src, "written": path, "change": cid}))
         db.log("fixed", f"Re-timed {name}", msg, app, f["item_id"], file_id)
         notify.send("fixed", f"Re-timed {name}", msg)
-        plex.refresh(f["path"])
+        self.media_changed(app, f)
 
     # ------------------------------------------------------------- replacing: Bazarr first, then Whisper
     @staticmethod
@@ -979,7 +1072,7 @@ class Engine:
                                                  "audio_n": track["n"], "audio_lang": track["lang"]}))
                     db.log("fixed", f"Replaced via Bazarr: {name}", msg, app, f["item_id"], file_id)
                     notify.send("fixed", f"Replaced via Bazarr: {name}", msg)
-                    plex.refresh(f["path"])
+                    self.media_changed(app, f)
                     return self.refresh_item(app, f["item_id"])
                 notes.append(f"{picked} wasn't in sync ({v['kind'].replace('_', ' ')})")
                 current = path
@@ -1158,7 +1251,7 @@ class Engine:
             db.log("info" if not notes else "error", f"Tidied subtitles: {name}", "; ".join(done + notes).capitalize() + ".",
                    app, f["item_id"], file_id)
         if done and not handed:
-            plex.refresh(f["path"])
+            self.media_changed(app, f)
 
     # ------------------------------------------------------------- generating
     def queue_generation(self, app, file_id, name, why, manual=False, model=None):
@@ -1298,7 +1391,7 @@ class Engine:
         what = "Re-timed line by line" if realigned else "Generated subtitles for"
         db.log("fixed" if realigned else "generated", f"{what} {name}", msg, app, f["item_id"], file_id)
         notify.send("fixed" if realigned else "generated", f"{what} {name}", msg)
-        plex.refresh(f["path"])
+        self.media_changed(app, f)
         self.refresh_item(app, f["item_id"])
 
     # ------------------------------------------------------------- buttons
@@ -1338,7 +1431,7 @@ class Engine:
             db.x("UPDATE files SET sig=? WHERE app=? AND file_id=?",
                  (local_sig(settings.map_path(f["path"])), ch["app"], ch["file_id"]))
             self.refresh_item(ch["app"], f["item_id"])
-            plex.refresh(f["path"])
+            self.media_changed(ch["app"], f)
         db.log("info", "Restored original subtitle", ch["path"], ch["app"], ch["item_id"], ch["file_id"])
 
 
