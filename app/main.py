@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from . import arr, asr, auth, bazarr, db, languages, notify, peer, settings, vocab
 from .engine import JOB_NAMES, engine, job_text
 
-__version__ = "0.16.1"
+__version__ = "0.16.2"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -806,7 +806,7 @@ SETTING_TYPES = {
     "sonarr_url": str, "sonarr_api_key": str, "radarr_url": str, "radarr_api_key": str,
     "auth_method": str, "auth_required": str, "dry_run": bool, "scan_interval_min": int, "path_mappings": str,
     "subtitle_language": str, "monitor_new": bool, "auto_fix": bool, "auto_generate_missing": bool, "auto_generate_bad": bool,
-    "assume_untagged_sidecar": bool, "check_forced": bool, "trust_disc_subs": bool, "remove_bad_embedded": bool, "subs_only_mine": bool, "subs_also_keep": str,
+    "assume_untagged_sidecar": bool, "check_forced": bool, "trust_disc_subs": bool, "remove_bad_embedded": bool, "subs_only_mine": bool, "subs_also_keep": str, "clean_codes": bool,
     "bazarr_set_profile": bool, "bazarr_profile": str,
     "check_clips": int, "min_clips": int, "clip_seconds": int, "sync_tolerance": float, "skip_edges_sec": int,
     "whisper_device": str, "check_model": str, "generate_model": str, "cpu_threads": int, "quiet_hours": str,

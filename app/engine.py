@@ -538,30 +538,53 @@ class Engine:
                         pass
         return renamed
 
+    @staticmethod
+    def needs_cleaning(text):
+        return "\\h" in text or "\\N" in text or re.search(r"\{\\(?!an[1-9]\})", text) is not None
+
+    def clean_codes(self, app, file_id, path=None):
+        """An SRT/VTT file with ASS codes left in it (\\h, \\N, {\\i1}): most players show them as text.
+        Rewrite it clean (timing and words unchanged); the original is kept for Restore. True if it changed."""
+        if settings.get("dry_run") or not settings.get("clean_codes"):
+            return False
+        f = db.q1("SELECT * FROM files WHERE app=? AND file_id=?", (app, file_id))
+        if not f:
+            return False
+        src = db.jload(f["source"], {}) or {}
+        path = path or src.get("written") or (src.get("path") if src.get("kind") == "sidecar" else None)
+        if not path or not path.lower().endswith((".srt", ".vtt")) or not os.path.isfile(path):
+            return False
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+            if not self.needs_cleaning(text):
+                return False
+            sub = subs.parse(text, "vtt" if path.lower().endswith(".vtt") else "srt")
+            new = sub.dumps()
+            if new == text:
+                return False
+            writer.save(app, f["item_id"], file_id, "clean", path, new,
+                        extra={"why": "removed formatting codes players show as text"})
+        except Exception as e:  # noqa: BLE001
+            log.warning("couldn't clean %s: %s", path, e)
+            return False
+        # a cleaned subtitle isn't a new one: keep the verdict, don't check again
+        db.x("UPDATE files SET sig=? WHERE app=? AND file_id=?", (local_sig(settings.map_path(f["path"])), app, file_id))
+        return True
+
     def clean_written_srt(self):
-        """Once: SRT files Subarr wrote before 0.16.1 could keep ASS codes from their source (\\h shown as
-        text in most players). Rewrite them clean; timing and words unchanged."""
-        if settings.get("_srt_cleaned_v") == 1:
+        """Once: subtitle files Subarr checked or wrote before 0.16.2 may have ASS codes left in them (\\h shown
+        as text in most players). Clean them; timing and words unchanged, originals kept for Restore."""
+        if settings.get("_srt_cleaned_v") == 2:
             return 0
         n = 0
-        for f in db.q("SELECT app, item_id, file_id, source FROM files WHERE source LIKE '%written%'"):
-            path = (db.jload(f["source"], {}) or {}).get("written") or ""
-            if not path.lower().endswith(".srt") or not os.path.isfile(path):
-                continue
-            try:
-                with open(path, encoding="utf-8", errors="replace") as fh:
-                    text = fh.read()
-                if "\\h" not in text and "\\N" not in text and "{\\" not in text:
-                    continue
-                sub = subs.parse(text, "srt")
-                writer.write_text(path, sub.dumps())
+        for f in db.q("SELECT app, file_id FROM files WHERE source LIKE '%sidecar%' OR source LIKE '%written%'"):
+            if self.clean_codes(f["app"], f["file_id"]):
                 n += 1
-            except Exception as e:  # noqa: BLE001
-                log.warning("couldn't clean %s: %s", path, e)
-        settings.set("_srt_cleaned_v", 1)
+        settings.set("_srt_cleaned_v", 2)
         if n:
             db.log("info", f"Cleaned up {n} subtitle file(s)", "Removed leftover formatting codes (like \\h) that "
-                   "players showed as text. Timing and words are unchanged.")
+                   "players showed as text. Timing and words are unchanged; each original can be restored.")
         return n
 
     def repair_removed_written(self):
@@ -767,6 +790,8 @@ class Engine:
         v, track = self.run_check(local, sub, src, ch, duration, anime=self.is_anime(item))
         src["audio_n"], src["audio_lang"], src["check_kw"] = track["n"], track["lang"], track["kw"]
         self.apply_verdict(app, f, item, name, local, sig, src, sub, v, duration, manual, report=report)
+        if not report and src.get("kind") == "sidecar":
+            self.clean_codes(app, file_id)
 
     def check_picture(self, app, f, name, local, sig, src, ch, manual, report=False, anime=False):
         """Picture subtitles (Blu-ray PGS, DVD VobSub): no words to read, but each picture's on-screen time is

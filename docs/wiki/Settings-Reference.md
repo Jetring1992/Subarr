@@ -33,6 +33,7 @@ Defaults are in brackets.
 | Let Whisper generate for anime on its own [off] | Otherwise only Bazarr is asked for anime |
 | Anime: allowed gap when only a dub can be checked [0.75 s] | |
 | Also check forced subtitles [off] | Forced tracks only cover a few lines |
+| Clean formatting codes out of subtitle files [on] | Removes `\h`, `\N`, `{\i1}` etc. that players show as text, from .srt/.vtt files Subarr checks or writes. Italics are kept; originals can be restored |
 | Keep only my language's subtitles [on] | See [[Subtitle Clean-up]]. Off: keep every subtitle |
 | Also keep subtitles in [empty] | e.g. `Japanese` |
 | Remove bad embedded tracks [off] | Remux out an embedded track that was bad, once a replacement is written. No re-encode; needs free space the size of the file; skipped while seeding |
