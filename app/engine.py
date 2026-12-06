@@ -538,6 +538,32 @@ class Engine:
                         pass
         return renamed
 
+    def clean_written_srt(self):
+        """Once: SRT files Subarr wrote before 0.16.1 could keep ASS codes from their source (\\h shown as
+        text in most players). Rewrite them clean; timing and words unchanged."""
+        if settings.get("_srt_cleaned_v") == 1:
+            return 0
+        n = 0
+        for f in db.q("SELECT app, item_id, file_id, source FROM files WHERE source LIKE '%written%'"):
+            path = (db.jload(f["source"], {}) or {}).get("written") or ""
+            if not path.lower().endswith(".srt") or not os.path.isfile(path):
+                continue
+            try:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    text = fh.read()
+                if "\\h" not in text and "\\N" not in text and "{\\" not in text:
+                    continue
+                sub = subs.parse(text, "srt")
+                writer.write_text(path, sub.dumps())
+                n += 1
+            except Exception as e:  # noqa: BLE001
+                log.warning("couldn't clean %s: %s", path, e)
+        settings.set("_srt_cleaned_v", 1)
+        if n:
+            db.log("info", f"Cleaned up {n} subtitle file(s)", "Removed leftover formatting codes (like \\h) that "
+                   "players showed as text. Timing and words are unchanged.")
+        return n
+
     def repair_removed_written(self):
         """0.13-0.15 bug: clean-up could treat the subtitle Subarr wrote (re-timed etc.) as an extra and move it
         to the backup folder, keeping the bad track it replaced. Put those files back and tidy again."""
@@ -567,7 +593,7 @@ class Engine:
     def _backfill_extras(self):
         """Files checked before Subarr counted other subtitles: count them once, slowly, in the background."""
         time.sleep(30)
-        for fix in (self.rename_tagged_files, self.repair_removed_written):
+        for fix in (self.rename_tagged_files, self.repair_removed_written, self.clean_written_srt):
             try:
                 fix()
             except Exception:  # noqa: BLE001

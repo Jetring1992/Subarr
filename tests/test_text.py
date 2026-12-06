@@ -88,5 +88,13 @@ other = subs.parse(fixtures.srt([(s, e, x) for s, e, x in
 none, share2 = align.realign(other, words)
 check(none is None, f"another episode's subtitle is refused ({share2:.0%} matched)")
 
+# ASS codes left in SRT text (\h shown as text by players) are cleaned when Subarr writes a file
+from app import subs  # noqa: E402
+raw = ("1\n00:00:01,000 --> 00:00:03,000\nI'm\\hgoing\\hhome.\\NRight\\h\\hnow.\n\n"
+       "2\n00:00:04,000 --> 00:00:05,000\n{\\an8}{\\i1}Top line{\\i0}{\\fs20}\n")
+out = subs.parse(raw, "srt").dumps()
+check("\\h" not in out and "I'm going home.\nRight now." in out, "\\h and \\N become a space and a line break")
+check("{\\an8}<i>Top line</i>" in out and "fs20" not in out, f"italics kept as <i>, top placement kept, other codes gone: {out!r}")
+
 print("ALL PASSED" if ok else "SOME TESTS FAILED")
 sys.exit(0 if ok else 1)

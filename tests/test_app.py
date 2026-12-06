@@ -711,6 +711,20 @@ with TestClient(app, base_url="http://localhost") as c:
     db.x("UPDATE files SET source=? WHERE app='sonarr' AND file_id=106", (f6["source"],))
     os.remove(plain)
 
+    # ---- once: SRT files Subarr wrote earlier with \h codes are cleaned
+    pth = stem[6] + ".en.srt"
+    with open(pth, "w") as fh:
+        fh.write("1\n00:00:01,000 --> 00:00:02,000\nHello\\hthere\n")
+    keep6 = fstat(6)["source"]
+    db.x("UPDATE files SET source=? WHERE app='sonarr' AND file_id=106", (json.dumps({"kind": "sidecar", "written": pth}),))
+    settings.set("_srt_cleaned_v", 0)
+    n = engine.clean_written_srt()
+    with open(pth) as fh:
+        txt = fh.read()
+    check(n >= 1 and "Hello there" in txt and engine.clean_written_srt() == 0, f"written SRT cleaned once -> {txt!r}")
+    os.remove(pth)
+    db.x("UPDATE files SET source=? WHERE app='sonarr' AND file_id=106", (keep6,))
+
     # ---- Bazarr's search crashing (HTTP 500): explained in words
     BAZARR_SERIES[1] = None
     m = bz.explain_search_error("sonarr", 1, BZ.BazarrError("HTTP 500", 500))

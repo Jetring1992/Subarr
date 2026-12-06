@@ -191,10 +191,25 @@ def ts_srt(t, sep=","):
     return f"{h:02d}:{m:02d}:{s:02d}{sep}{ms:03d}"
 
 
+_ASS_BLOCK = re.compile(r"\{\\(?!an[1-9]\})[^}]*\}")
+
+
+def clean_text(text):
+    """Text for SRT/VTT: ASS codes some subtitles carry over (\\h hard space, \\N line break, {\\i1} blocks)
+    turned into what SRT players understand, or removed. {\\an8} (top of screen) is kept: players support it."""
+    t = text.replace("\\h", " ").replace("\\N", "\n").replace("\\n", "\n")
+    for code, tag in (("i", "i"), ("b", "b"), ("u", "u")):      # italics etc. become SRT's own tags
+        t = re.sub(r"\{\\" + code + r"1\}", f"<{tag}>", t)
+        t = re.sub(r"\{\\" + code + r"0?\}", f"</{tag}>", t)
+    t = _ASS_BLOCK.sub("", t)
+    t = "\n".join(re.sub(r"[ \t]{2,}", " ", line).strip() for line in t.split("\n"))
+    return "\n".join(line for line in t.split("\n") if line) or text.strip()
+
+
 def dump_srt(cues):
     out = []
     for i, c in enumerate(sorted(cues, key=lambda c: c.start), 1):
-        out.append(f"{i}\n{ts_srt(c.start)} --> {ts_srt(c.end)}\n{c.text.strip()}\n")
+        out.append(f"{i}\n{ts_srt(c.start)} --> {ts_srt(c.end)}\n{clean_text(c.text)}\n")
     return "\n".join(out)
 
 
@@ -229,7 +244,8 @@ def _dump_vtt(sub):
     for c in sub.cues:
         head = (c.extra.get("id") + "\n") if c.extra.get("id") else ""
         st = (" " + c.extra["settings"]) if c.extra.get("settings") else ""
-        out.append(f"{head}{ts_srt(c.start, '.')} --> {ts_srt(c.end, '.')}{st}\n{c.text}")
+        text = re.sub(r"\{\\an[1-9]\}", "", clean_text(c.text)) or c.text
+        out.append(f"{head}{ts_srt(c.start, '.')} --> {ts_srt(c.end, '.')}{st}\n{text}")
     return "\n\n".join(out) + "\n"
 
 
