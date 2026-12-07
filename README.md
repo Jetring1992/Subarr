@@ -157,3 +157,7 @@ python -m tests.test_app                 # whole app: fake Sonarr and Bazarr, re
 ```
 
 Subarr reuses the web app, login, Sonarr/Radarr plumbing and safe-file-swap approach from [Dubbarr](https://github.com/Jetring1992/dubbarr). GPL-3.0.
+
+## Credits
+
+Subarr is created and maintained by **[Jetring1992](https://github.com/Jetring1992)**, who also makes [Dubbarr](https://github.com/Jetring1992/Dubbarr). See the [Releases](https://github.com/Jetring1992/Subarr/releases) and the [changelog](CHANGELOG.md) for what changed in each version.

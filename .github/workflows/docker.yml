@@ -60,6 +60,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - id: ver
+        run: echo "version=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' app/main.py)" >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@v5
         with:
@@ -68,8 +70,13 @@ jobs:
             latest=false
           tags: |
             type=raw,value=${{ matrix.flavor == 'cuda' && 'cuda' || 'latest' }},enable={{is_default_branch}}
+            type=raw,value=${{ steps.ver.outputs.version }}${{ matrix.suffix }},enable={{is_default_branch}}
             type=semver,pattern={{version}},suffix=${{ matrix.suffix }}
             type=sha,format=short,suffix=${{ matrix.suffix }}
+          labels: |
+            org.opencontainers.image.authors=Jetring1992
+            org.opencontainers.image.vendor=Jetring1992
+            org.opencontainers.image.version=${{ steps.ver.outputs.version }}
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -80,3 +87,39 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.flavor }}
           cache-to: type=gha,mode=max,scope=${{ matrix.flavor }}
+
+  # A GitHub release for each new version, once both images for it are published.
+  # Made with GITHUB_TOKEN, so creating the tag doesn't start another image build.
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Release this version if it's new
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          v=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' app/main.py)
+          if gh release view "v$v" >/dev/null 2>&1; then echo "v$v already released"; exit 0; fi
+          prev=$(git tag --list 'v*' --sort=-v:refname | head -n1)
+          range=${prev:+$prev..HEAD}
+          {
+            echo "**Subarr $v** by [Jetring1992](https://github.com/Jetring1992), the creator and maintainer of Subarr."
+            echo
+            echo "### Changes"
+            git log --no-merges --format='- %s' ${range:-HEAD} | grep -v '^- Merge ' | head -n 60
+            echo
+            echo "### Images"
+            echo "- \`ghcr.io/jetring1992/subarr:$v\` (CPU) and \`ghcr.io/jetring1992/subarr:$v-cuda\` (NVIDIA GPU)"
+            echo "- Or \`:latest\` / \`:cuda\`, which follow the newest release. Unraid: *Check for Updates* → *Apply Update*."
+            echo
+            echo "Full history: [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md)"
+          } > notes.md
+          gh release create "v$v" --target "$GITHUB_SHA" --title "Subarr $v" --notes-file notes.md --latest

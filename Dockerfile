@@ -1,4 +1,9 @@
 FROM python:3.12-slim
+LABEL org.opencontainers.image.authors="Jetring1992" \
+      org.opencontainers.image.vendor="Jetring1992" \
+      org.opencontainers.image.title="Subarr" \
+      org.opencontainers.image.source="https://github.com/Jetring1992/Subarr" \
+      org.opencontainers.image.licenses="GPL-3.0"
 
 # Whisper model baked into the image so it works without internet. Others download once on first use.
 ARG WHISPER_MODEL=small
