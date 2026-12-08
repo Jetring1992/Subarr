@@ -9,7 +9,7 @@ import os
 import shutil
 import time
 
-from . import db, languages, media, peer
+from . import db, languages, media, peer, settings
 
 log = logging.getLogger("subarr.writer")
 BACKUP_DIR = ".subarr-backup"
@@ -151,3 +151,60 @@ def cleanup(days, video_days=None):
                 log.warning("couldn't remove %s: %s", bak, e)
         db.x("UPDATE changes SET status='expired' WHERE id=?", (ch["id"],))
     return n
+
+
+VIDEO_EXT = (".mkv", ".mp4", ".m4v", ".avi", ".ts", ".m2ts", ".mov", ".wmv", ".webm")
+
+
+def backup_folders():
+    """Every .subarr-backup folder: next to the files Subarr knows, and wherever a change put one."""
+    dirs = set()
+    for r in db.q("SELECT DISTINCT path FROM files"):
+        dirs.add(os.path.join(os.path.dirname(settings.map_path(r["path"])), BACKUP_DIR))
+    for ch in db.q("SELECT extra FROM changes WHERE status='active'"):
+        for _, bak in (db.jload(ch["extra"], {}) or {}).get("moved") or []:
+            dirs.add(os.path.dirname(bak))
+    return sorted(d for d in dirs if os.path.isdir(d))
+
+
+def backup_usage():
+    """{videos: {n, bytes}, subtitles: {n, bytes}, folders}"""
+    out = {"videos": {"n": 0, "bytes": 0}, "subtitles": {"n": 0, "bytes": 0}, "folders": 0}
+    for d in backup_folders():
+        out["folders"] += 1
+        for name in os.listdir(d):
+            p = os.path.join(d, name)
+            try:
+                size = os.path.getsize(p)
+            except OSError:
+                continue
+            k = "videos" if name.lower().endswith(VIDEO_EXT) else "subtitles"
+            out[k]["n"] += 1
+            out[k]["bytes"] += size
+    return out
+
+
+def clear_backups(videos_only=False):
+    """Delete backups now (the "Clear backups" button). Restore no longer works for what's deleted.
+    Returns (files, bytes) deleted."""
+    n = size = 0
+    for d in backup_folders():
+        for name in os.listdir(d):
+            if videos_only and not name.lower().endswith(VIDEO_EXT):
+                continue
+            p = os.path.join(d, name)
+            try:
+                if os.path.isfile(p):
+                    size += os.path.getsize(p)
+                    os.remove(p)
+                    n += 1
+            except OSError as e:
+                log.warning("couldn't delete %s: %s", p, e)
+        try:
+            if not os.listdir(d):
+                os.rmdir(d)
+        except OSError:
+            pass
+    q = "UPDATE changes SET status='expired' WHERE status='active'"
+    db.x(q + (" AND kind='remove_embedded'" if videos_only else ""))
+    return n, size

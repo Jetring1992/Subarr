@@ -40,6 +40,7 @@ Defaults are in brackets.
 | Library scan every [360 min] | Picks up new and changed files |
 | Keep original subtitles for [30 days] | For Restore |
 | Keep original videos for [7 days] | After subtitle tracks were removed from a video |
+| Backups: Clear video backups / Clear all backups | Shows how much room the `.subarr-backup` folders take, and deletes them now instead of waiting. Restore stops working for whatever is deleted |
 
 ## Whisper
 

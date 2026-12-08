@@ -48,7 +48,7 @@ It only reads from Sonarr and Radarr. In Bazarr, it downloads subtitles and blac
 
 ## Can I undo a change?
 
-Yes. Every replaced subtitle (and any video whose embedded track was removed) is kept in a hidden `.subarr-backup` folder next to the video: 30 days for subtitles, 7 for videos. **Restore original** puts it back.
+Yes. Every replaced subtitle (and any video whose embedded track was removed) is kept in a hidden `.subarr-backup` folder next to the video: 30 days for subtitles, 7 for videos. **Restore original** puts it back. If the backups take too much room, Settings → *Backups* shows their size and has **Clear video backups** (the big ones) and **Clear all backups**.
 
 ## How do I update?
 

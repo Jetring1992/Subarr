@@ -287,3 +287,16 @@
     setInterval(tick, 4000);
   })();
 })();
+
+// Settings: how much room the backups take
+(() => {
+  const el = document.getElementById("backup-usage");
+  if (!el) return;
+  const gb = b => b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : (b / 1e6).toFixed(0) + " MB";
+  fetch("/api/backups").then(r => r.json()).then(u => {
+    const v = u.videos, s = u.subtitles;
+    el.textContent = (v.n || s.n)
+      ? `${gb(v.bytes + s.bytes)} in ${u.folders} folder(s): ${v.n} original video(s), ${gb(v.bytes)}; ${s.n} subtitle(s), ${gb(s.bytes)}.`
+      : "No backups right now.";
+  }).catch(() => { el.textContent = "Couldn't count the backups."; });
+})();

@@ -13,10 +13,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import arr, asr, auth, bazarr, db, languages, notify, peer, settings, vocab
+from . import arr, asr, auth, bazarr, db, languages, notify, peer, settings, vocab, writer
 from .engine import JOB_NAMES, engine, job_text
 
-__version__ = "0.16.3"
+__version__ = "0.17.0"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -547,6 +547,21 @@ def tasks_state():
     t = datetime.now()
     return {"now": now, "lanes": lanes, "queued": engine.queue_size(), "paused": engine.paused,
             "checks_open": settings.checks_allowed(t), "gen_open": settings.generation_allowed(t)}
+
+
+@app.get("/api/backups")
+def api_backups():
+    return writer.backup_usage()
+
+
+@app.post("/api/backups/clear")
+async def api_backups_clear(request: Request):
+    data = await body(request)
+    videos_only = data.get("what") == "videos"
+    n, size = writer.clear_backups(videos_only)
+    what = "original videos" if videos_only else "backups"
+    db.log("info", f"Cleared {what}", f"Deleted {n} file(s), {size / 1e9:.2f} GB. Restore no longer works for them.")
+    return {"ok": True, "deleted": n, "bytes": size}
 
 
 @app.get("/api/tasks")

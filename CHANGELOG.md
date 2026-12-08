@@ -2,6 +2,10 @@
 
 Subarr is created and maintained by [Jetring1992](https://github.com/Jetring1992). New versions are listed on the [Releases](https://github.com/Jetring1992/Subarr/releases) page, which starts at 0.16.3; earlier versions are below.
 
+## 0.17.0 (2026-12-08)
+
+- Settings → Backups: see how much room the backups take, and Clear video backups / Clear all backups
+
 ## 0.16.3 (2026-12-07)
 
 - Releases: a GitHub release for every version, versioned images (`:0.16.3`, `:0.16.3-cuda`), and credits for Jetring1992 in the releases, images and README
