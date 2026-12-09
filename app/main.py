@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from . import arr, asr, auth, bazarr, db, languages, notify, peer, settings, vocab, writer
 from .engine import JOB_NAMES, engine, job_text
 
-__version__ = "0.17.0"
+__version__ = "0.18.0"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")

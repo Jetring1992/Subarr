@@ -2,6 +2,10 @@
 
 Subarr is created and maintained by [Jetring1992](https://github.com/Jetring1992). New versions are listed on the [Releases](https://github.com/Jetring1992/Subarr/releases) page, which starts at 0.16.3; earlier versions are below.
 
+## 0.18.0 (2026-12-08)
+
+- Generated subtitles: names the show's subtitles capitalise (and "I") are capitalised; learned per show; earlier generated subtitles fixed once
+
 ## 0.17.0 (2026-12-08)
 
 - Settings → Backups: see how much room the backups take, and Clear video backups / Clear all backups

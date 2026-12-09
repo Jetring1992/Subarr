@@ -27,6 +27,10 @@ Whisper is told how names are spelled before it starts. It takes them from:
 - the show and episode titles
 - the **Names & words for Whisper** box on each show's page (commas or one per line)
 
+### Capital letters
+
+Whisper sometimes writes names in lower case ("stan" for "Stan"). Subarr learns how each show spells its names from the subtitles it checks: a name counts once it's capitalised in at least two episodes' subtitles (one for a movie or short show), and Subarr's own generated subtitles don't count. Generated lines then get those names capitalised, plus "I". Names that are also everyday words (Will, Bill, Grace, Mark…) are only capitalised if you list them in **Names & words for Whisper**. Subtitles generated before 0.18 were fixed once when 0.18 first started, and can be restored.
+
 ## Translating
 
 With English as your subtitle language, Whisper can translate foreign audio straight into English subtitles. It can only translate *into* English: Japanese audio to Spanish subtitles doesn't work.

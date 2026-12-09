@@ -616,7 +616,8 @@ class Engine:
     def _backfill_extras(self):
         """Files checked before Subarr counted other subtitles: count them once, slowly, in the background."""
         time.sleep(30)
-        for fix in (self.rename_tagged_files, self.repair_removed_written, self.clean_written_srt):
+        for fix in (self.rename_tagged_files, self.repair_removed_written, self.clean_written_srt,
+                    self.learn_names_backfill, self.recase_generated):
             try:
                 fix()
             except Exception:  # noqa: BLE001
@@ -787,6 +788,7 @@ class Engine:
             self._set(app, file_id, status="error", detail=f"Couldn't read the subtitle: {e}", sig=sig, last_check=now())
             return self.refresh_item(app, f["item_id"])
         duration = ch["info"]["duration"]
+        self.learn_names(app, file_id, sub, src)
         v, track = self.run_check(local, sub, src, ch, duration, anime=self.is_anime(item))
         src["audio_n"], src["audio_lang"], src["check_kw"] = track["n"], track["lang"], track["kw"]
         self.apply_verdict(app, f, item, name, local, sig, src, sub, v, duration, manual, report=report)
@@ -828,6 +830,90 @@ class Engine:
             self._set(app, file_id, status=unsure, **store,
                       detail=(trusted_msg + " The quick timing check couldn't confirm it (not enough clear dialogue).")
                       if trust else f"Picture subtitles ({kind}): {v['detail']}")
+
+    def learn_names(self, app, file_id, sub, src):
+        """Names in a subtitle of your language that a person wrote (not one Subarr generated), kept per file so
+        generating any episode of the show knows how its characters are spelled and capitalised."""
+        if src.get("lang") != languages.primary() or src.get("kind") == "generated":
+            return
+        f = db.q1("SELECT status FROM files WHERE app=? AND file_id=?", (app, file_id))
+        if f and f["status"] == "generated":
+            return  # Subarr's own Whisper output: not a source of spellings
+        try:
+            names = vocab.from_subtitle(sub, limit=60)
+        except Exception:  # noqa: BLE001
+            return
+        db.x("UPDATE files SET names=? WHERE app=? AND file_id=?", (json.dumps(names), app, file_id))
+
+    def learn_names_backfill(self):
+        """Once: learn names from subtitle files already checked (files next to the video; embedded tracks are
+        learned at their next check)."""
+        if settings.get("_names_v") == 1:
+            return 0
+        n = 0
+        marks = ",".join("?" * 4)
+        for f in db.q(f"SELECT app, file_id, source FROM files WHERE names IS NULL AND status IN ({marks})",
+                      ("in_sync", "fixed", "replaced", "trusted")):
+            src = db.jload(f["source"], {}) or {}
+            path = src.get("path") if src.get("kind") == "sidecar" else None
+            if not path or not os.path.isfile(path):
+                continue
+            try:
+                self.learn_names(f["app"], f["file_id"], subs.load(path), src)
+                n += 1
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(0.01)
+        settings.set("_names_v", 1)
+        return n
+
+    def recase_generated(self):
+        """Once: capitalise known names in subtitles Whisper already generated. Words and timing unchanged;
+        the original can be restored."""
+        if settings.get("_recase_v") == 1:
+            return 0
+        n = 0
+        for f in db.q("SELECT * FROM files WHERE status='generated'"):
+            path = (db.jload(f["source"], {}) or {}).get("written") or ""
+            if not path.lower().endswith(".srt") or not os.path.isfile(path):
+                continue
+            try:
+                n += self.recase_file(f, path)
+            except Exception as e:  # noqa: BLE001
+                log.warning("couldn't fix capitals in %s: %s", path, e)
+        settings.set("_recase_v", 1)
+        if n:
+            db.log("info", f"Capitalised names in {n} generated subtitle(s)",
+                   "Names the show's other subtitles spell with a capital (and \"I\") were lower case in some "
+                   "subtitles Whisper wrote. Words and timing are unchanged; each original can be restored.")
+        return n
+
+    def recase_file(self, f, path):
+        item = db.q1("SELECT words FROM items WHERE app=? AND item_id=?", (f["app"], f["item_id"])) or {}
+        mine = vocab.parse_list(item.get("words"))
+        names = vocab.case_map(mine, self.show_names(f["app"], f["item_id"]), allow_ambiguous=mine)
+        sub = subs.load(path)
+        changed = False
+        for c in sub.cues:
+            new = vocab.fix_case(c.text, names)
+            if new != c.text:
+                c.text, changed = new, True
+        if not changed:
+            return 0
+        writer.save(f["app"], f["item_id"], f["file_id"], "recase", path, sub.dumps(),
+                    extra={"why": "capitalised known names"})
+        db.x("UPDATE files SET sig=? WHERE app=? AND file_id=?",
+             (local_sig(settings.map_path(f["path"])), f["app"], f["file_id"]))
+        return 1
+
+    @staticmethod
+    def show_names(app, item_id, limit=80):
+        """Names found in at least two episodes' subtitles (one is enough for a short show or a movie)."""
+        rows = [db.jload(r["names"], []) or [] for r in
+                db.q("SELECT names FROM files WHERE app=? AND item_id=? AND names IS NOT NULL", (app, item_id))]
+        counts = collections.Counter(n for names in rows for n in set(names))
+        need = 2 if len(rows) >= 4 else 1
+        return [n for n, c in counts.most_common() if c >= need][:limit]
 
     def load_sub(self, local, src):
         if src["kind"] == "sidecar":
@@ -1390,15 +1476,19 @@ class Engine:
             except Exception:  # noqa: BLE001 - no old text to borrow from: fine
                 old = None
         names = vocab.from_subtitle(old) if old else []
-        hints = vocab.hotwords(vocab.parse_list(item.get("words")), names,
+        mine = vocab.parse_list(item.get("words"))
+        show = self.show_names(app, f["item_id"])
+        hints = vocab.hotwords(mine, names, show,
                                [item.get("title") or ""] + [x for x in (f.get("ep_title") or "").split(" / ") if x])
+        casing = vocab.case_map(mine, names, show, allow_ambiguous=mine)
         t = now()
         samples = media.audio(local, audio["n"])
         if samples.size < asr.SR * 10:
             self._set(app, file_id, status="error", detail="Couldn't read the audio.")
             return self.refresh_item(app, f["item_id"])
         try:
-            sub, info = generate.generate(samples, audio["lang"], target, model=model, hotwords=hints, old=old)
+            sub, info = generate.generate(samples, audio["lang"], target, model=model, hotwords=hints, old=old,
+                                          names=casing)
         except generate.GenerateError as e:
             self._set(app, file_id, status="review", detail=str(e))
             db.log("review", f"Couldn't generate {name}", str(e), app, f["item_id"], file_id)

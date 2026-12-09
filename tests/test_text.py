@@ -96,5 +96,16 @@ out = subs.parse(raw, "srt").dumps()
 check("\\h" not in out and "I'm going home.\nRight now." in out, "\\h and \\N become a space and a line break")
 check("{\\an8}<i>Top line</i>" in out and "fs20" not in out, f"italics kept as <i>, top placement kept, other codes gone: {out!r}")
 
+# names Whisper wrote in lower case are capitalised from what the show's subtitles use
+from app import vocab  # noqa: E402
+cm = vocab.case_map(["Stan", "Francine", "Bill", "Stan Smith"], allow_ambiguous=[])
+check(vocab.fix_case("stan, where's francine? i'm late.", cm) == "Stan, where's Francine? I'm late.", "names and I capitalised")
+check(vocab.fix_case("roger's here. stan's car.", vocab.case_map(["Roger", "Stan"])) == "Roger's here. Stan's car.",
+      "possessives too")
+check(vocab.fix_case("pay the bill, stan smith", cm) == "pay the bill, Stan Smith", "everyday words left alone; full names fixed")
+check(vocab.fix_case("pay the bill", vocab.case_map(["Bill"], allow_ambiguous=["Bill"])) == "pay the Bill",
+      "an ambiguous name is used only when you list it yourself")
+check(vocab.fix_case("standing by the stand", cm) == "standing by the stand", "no partial words")
+
 print("ALL PASSED" if ok else "SOME TESTS FAILED")
 sys.exit(0 if ok else 1)

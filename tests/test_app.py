@@ -932,6 +932,24 @@ with TestClient(app, base_url="http://localhost") as c:
           f"Stop ends the running task -> {stopped}")
     check(issubclass(Cancelled, BaseException) and not issubclass(Cancelled, Exception), "Stop isn't swallowed")
 
+    # ---- capitals: names learned from the show's subtitles fix a generated one (once, restorable)
+    db.x("UPDATE files SET names=? WHERE app='sonarr' AND file_id IN (101, 102)", (json.dumps(["Stan", "Francine"]),))
+    check(engine.show_names("sonarr", 1)[:2] == ["Stan", "Francine"] or set(engine.show_names("sonarr", 1)) >= {"Stan", "Francine"},
+          f"names learned across episodes -> {engine.show_names('sonarr', 1)}")
+    gpath = stem[6] + ".en.srt"
+    with open(gpath, "w") as fh:
+        fh.write("1\n00:00:01,000 --> 00:00:02,000\nstan, i think francine's home.\n")
+    keep6 = fstat(6)
+    db.x("UPDATE files SET status='generated', source=? WHERE app='sonarr' AND file_id=106",
+         (json.dumps({"kind": "generated", "written": gpath}),))
+    settings.set("_recase_v", 0)
+    n = engine.recase_generated()
+    with open(gpath) as fh:
+        txt = fh.read()
+    check(n == 1 and "Stan, I think Francine's home." in txt, f"generated subtitle capitalised -> {txt!r}")
+    os.remove(gpath)
+    db.x("UPDATE files SET status=?, source=? WHERE app='sonarr' AND file_id=106", (keep6["status"], keep6["source"]))
+
     # ---- Backups: see how much room they take, clear them
     u = c.get("/api/backups", headers=H).json()
     check(u["subtitles"]["n"] > 0 and u["folders"] > 0, f"backups counted -> {u}")

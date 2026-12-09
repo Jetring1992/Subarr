@@ -63,3 +63,51 @@ def hotwords(*groups, max_chars=600):
                 out.append(w)
     s = ", ".join(out)
     return s[:max_chars].rsplit(",", 1)[0] if len(s) > max_chars else s
+
+
+# Names that are also everyday words: only capitalised when you list them for the show yourself.
+AMBIGUOUS = set("""
+will mark bill grace hope faith joy rose may june april august art jack sue pat rob frank chase hunter summer
+autumn dawn iris ivy holly ruby pearl sandy rusty dusty buck cliff dean earl gene guy herb jay lily max miles norm
+ray rich rocky rod sky sterling victor stone brook brooks bud chip chuck colt drew gale glen hank heather jade
+jasper lance lane miller nick page penny reed rusty sage scott storm violet wade ward wes win woody young cole
+""".split())
+
+
+def case_map(*groups, allow_ambiguous=()):
+    """{lowercase: Spelling} for the words to capitalise in a generated subtitle."""
+    allow = {w.lower() for w in allow_ambiguous}
+    out = {}
+    for g in groups:
+        for w in g or []:
+            w = w.strip()
+            k = w.lower()
+            if not w or not any(ch.isupper() for ch in w) or k in COMMON or len(k) < 2:
+                continue
+            if k in AMBIGUOUS and k not in allow:
+                continue
+            out.setdefault(k, w)
+    return out
+
+
+def fix_case(text, names):
+    """Capitalise known names (and "i") in a line Whisper wrote, and the start of each sentence."""
+    if names:
+        multi = sorted((k for k in names if " " in k), key=len, reverse=True)
+        for k in multi:
+            text = re.sub(r"(?<![\w'’])" + re.escape(k) + r"(?![\w'’])", names[k], text, flags=re.I)
+
+        def one(m):
+            w = m.group(0)
+            return names.get(w.lower(), w) if w.islower() or w[:1].islower() else w
+        text = re.sub(r"[A-Za-z][A-Za-z'’\-]*", lambda m: _possessive(m, names, one), text)
+    text = re.sub(r"(?<![\w'’])i(?=('m|'ll|'ve|'d|’m|’ll|’ve|’d)?(?![\w'’]))", "I", text)
+    return text
+
+
+def _possessive(m, names, one):
+    w = m.group(0)
+    base, tail = re.match(r"^(.*?)((?:['’]s)?)$", w).groups()
+    if tail and base.lower() in names and base[:1].islower():
+        return names[base.lower()] + tail
+    return one(m)

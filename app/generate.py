@@ -2,7 +2,7 @@
 import logging
 import re
 
-from . import align, asr, languages, settings
+from . import align, asr, languages, settings, vocab
 from .subs import Cue, Subtitle
 
 log = logging.getLogger("subarr.generate")
@@ -82,7 +82,7 @@ def wrap(text, max_chars):
     return best
 
 
-def generate(samples, audio_lang, target, model=None, transcribe=None, hotwords=None, old=None):
+def generate(samples, audio_lang, target, model=None, transcribe=None, hotwords=None, old=None, names=None):
     """Returns (Subtitle, info dict).
 
     hotwords: names and terms Whisper should spell this way. old: the subtitle being replaced; if its lines
@@ -105,6 +105,8 @@ def generate(samples, audio_lang, target, model=None, transcribe=None, hotwords=
             return aligned, {"task": task, "heard": tr.language, "lines": len(aligned.cues), "model": model,
                              "realigned": True, "matched": share}
     cues = build_cues(tr.words, int(settings.get("max_line_chars") or 42))
+    for c in cues:   # Whisper sometimes writes names in lower case: capitalise the ones the show is known to use
+        c.text = vocab.fix_case(c.text, names or {})
     if len(cues) < 5:
         raise GenerateError("Whisper heard almost no speech in this file.")
     return Subtitle("srt", cues), {"task": task, "heard": tr.language, "lines": len(cues), "model": model}
