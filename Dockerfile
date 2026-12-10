@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.13-slim
 LABEL org.opencontainers.image.authors="Jetring1992" \
       org.opencontainers.image.vendor="Jetring1992" \
       org.opencontainers.image.title="Subarr" \
