@@ -28,6 +28,7 @@ DEFAULTS = {
     "check_forced": False,
     "trust_disc_subs": True,           # picture subtitles (PGS/VobSub) count as good unless their timing is clearly off             # forced subtitles only cover a few lines: skipped by default
     # subtitle clean-up: keep only your language (one regular, one SDH, one forced) plus "also keep" languages
+    "keep_sdh_forced": True,           # "Remove other subtitles" keeps one SDH and one forced in your language
     "clean_codes": True,               # remove \h, \N, {\i1} etc. from SRT/VTT files (players show them as text)
     "subs_only_mine": True,
     "subs_also_keep": "",

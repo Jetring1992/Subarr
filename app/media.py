@@ -15,6 +15,7 @@ log = logging.getLogger("subarr.media")
 SUB_EXTS = (".srt", ".ass", ".ssa", ".vtt")
 TEXT_CODECS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"}
 IMAGE_CODECS = {"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub", "pgssub", "vobsub"}
+SDH_WORDS = re.compile(r"\b(sdh|cc|hi|hoh|hearing|deaf|closed caption)")
 FLAG_WORDS = {"forced": "forced", "foreign": "forced", "sdh": "sdh", "hi": "sdh", "cc": "sdh", "default": "default"}
 TMP_DIR = os.environ.get("SUBARR_TMP") or None
 SR = 16000
@@ -62,7 +63,7 @@ def probe(path):
             ns += 1
             low = title.lower()
             rec["forced"] = bool(disp.get("forced")) or "forced" in low or "signs" in low
-            rec["sdh"] = bool(disp.get("hearing_impaired")) or "sdh" in low
+            rec["sdh"] = bool(disp.get("hearing_impaired")) or bool(SDH_WORDS.search(low))
             rec["text"] = rec["codec"] in TEXT_CODECS
             res["subs"].append(rec)
     return res

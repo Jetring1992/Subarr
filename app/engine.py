@@ -587,6 +587,31 @@ class Engine:
                    "players showed as text. Timing and words are unchanged; each original can be restored.")
         return n
 
+    def restore_removed_sdh(self):
+        """Once (0.18.1): "Remove other subtitles" used to remove your language's SDH and forced subtitle files
+        too. Put back the ones still in the backup folder, unless that episode already has one."""
+        if settings.get("_sdh_restored_v") == 1:
+            return 0
+        target = languages.name(languages.primary())
+        n = 0
+        for ch in db.q("SELECT * FROM changes WHERE kind='remove_sidecar' AND status='active' ORDER BY id DESC"):
+            why = (db.jload(ch["extra"], {}) or {}).get("why") or ""
+            if why.startswith("extra ") or not (why.startswith(f"{target} SDH") or why.startswith(f"{target} forced")):
+                continue
+            if os.path.exists(ch["path"]):
+                continue
+            try:
+                writer.restore(ch["id"])
+                n += 1
+            except Exception as e:  # noqa: BLE001
+                log.warning("couldn't put back %s: %s", ch["path"], e)
+        settings.set("_sdh_restored_v", 1)
+        if n:
+            db.log("info", f"Put back {n} SDH/forced subtitle file(s)",
+                   "Remove other subtitles now keeps your language's SDH and forced subtitles. The files it had "
+                   "removed were still in the backup folder and are back next to their videos.")
+        return n
+
     def repair_removed_written(self):
         """0.13-0.15 bug: clean-up could treat the subtitle Subarr wrote (re-timed etc.) as an extra and move it
         to the backup folder, keeping the bad track it replaced. Put those files back and tidy again."""
@@ -617,14 +642,14 @@ class Engine:
         """Files checked before Subarr counted other subtitles: count them once, slowly, in the background."""
         time.sleep(30)
         for fix in (self.rename_tagged_files, self.repair_removed_written, self.clean_written_srt,
-                    self.learn_names_backfill, self.recase_generated):
+                    self.learn_names_backfill, self.recase_generated, self.restore_removed_sdh):
             try:
                 fix()
             except Exception:  # noqa: BLE001
                 log.exception("%s failed", fix.__name__)
-        if settings.get("_extras_counted_v") != 2:
+        if settings.get("_extras_counted_v") != 3:
             db.x("UPDATE files SET extras=NULL")   # counted by 0.15.0's rule: count again
-            settings.set("_extras_counted_v", 2)
+            settings.set("_extras_counted_v", 3)
         marks = ",".join("?" * len(OK_STATES))
         for r in db.q(f"SELECT app, file_id FROM files WHERE extras IS NULL AND status IN ({marks})", OK_STATES):
             try:
@@ -1309,7 +1334,19 @@ class Engine:
         drop = []
         if everything:
             if good and (checked_n is not None or checked_path):
-                drop = [(k, x, why(k, x, lang)) for k, x, lang in entries if not is_checked(k, x)]
+                # your language's SDH and forced subtitles stay (one of each): they do a different job
+                spare = {}
+                if settings.get("keep_sdh_forced"):
+                    for role in ("sdh", "forced"):
+                        xs = [(k, x) for k, x, lang in entries if lang == target and not is_checked(k, x)
+                              and (x.get("forced") if role == "forced" else (x.get("sdh") and not x.get("forced")))]
+                        if xs:
+                            spare[role] = sorted(xs, key=lambda e: (e[0] != "side", not e[1].get("default"),
+                                                                     not e[1].get("text"), e[1].get("n", 0),
+                                                                     e[1].get("path", "")))[0]
+                keepers = list(spare.values())
+                drop = [(k, x, why(k, x, lang)) for k, x, lang in entries
+                        if not is_checked(k, x) and (k, x) not in keepers]
         else:
             mine = {}
             for k, x, lang in entries:

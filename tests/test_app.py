@@ -819,12 +819,27 @@ with TestClient(app, base_url="http://localhost") as c:
     mux([(truth, "eng", ""), (spa, "und", ""), (truth, "eng", "English SDH")])
     c.post("/api/files/check", headers=H, json={"app": "sonarr", "ids": [105]})
     drain()
-    check(fstat(5)["status"] == "in_sync" and fstat(5)["extras"] == 2,
-          f"button test: English checked out, 2 other subtitles counted -> {fstat(5)['extras']}")
+    check(fstat(5)["status"] == "in_sync" and fstat(5)["extras"] == 1,
+          f"button test: English checked out, 1 other subtitle counted (SDH kept) -> {fstat(5)['extras']}")
     r = c.post("/api/files/cleanup", headers=H, json={"app": "sonarr", "ids": [105]})
     drain()
     left = [(t["lang"], t["sdh"]) for t in M.probe(eps[5])["subs"]]
-    check(r.status_code == 200 and left == [("eng", False)], f"Remove other subtitles keeps only the checked one -> {left}")
+    check(r.status_code == 200 and left == [("eng", False), ("eng", True)],
+          f"Remove other subtitles keeps the checked one and English SDH -> {left}")
+    settings.set("keep_sdh_forced", False)
+    c.post("/api/files/cleanup", headers=H, json={"app": "sonarr", "ids": [105]})
+    drain()
+    left = [(t["lang"], t["sdh"]) for t in M.probe(eps[5])["subs"]]
+    check(left == [("eng", False)], f"with Keep SDH off, only the checked one stays -> {left}")
+    settings.set("keep_sdh_forced", True)
+    sdh = stem[5] + ".en.sdh.srt"
+    with open(sdh, "w") as fh:
+        fh.write(fixtures.srt(truth))
+    from app import writer as WRS
+    WRS.remove_sidecar("sonarr", 1, 105, sdh, "English SDH subtitle file (x)")
+    settings.set("_sdh_restored_v", 0)
+    check(engine.restore_removed_sdh() == 1 and os.path.isfile(sdh), "SDH files the button removed are put back")
+    os.remove(sdh)
     check(fstat(5)["extras"] == 0, "after it, nothing else is counted")
     page = c.get("/item/sonarr/1").text
     db.x("UPDATE files SET extras=0 WHERE app='sonarr'")
