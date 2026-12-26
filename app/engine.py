@@ -14,8 +14,8 @@ import threading
 import time
 from datetime import datetime
 
-from . import (arr, asr, bazarr, db, generate, languages, media, notify, pathfind, peer, plex, settings, subs, sync,
-               vocab, writer)
+from . import (arr, asr, bazarr, db, generate, languages, media, notify, pathfind, peer, plex, refine, settings, subs,
+               sync, vocab, writer)
 
 log = logging.getLogger("subarr.engine")
 DAY = 86400
@@ -29,8 +29,14 @@ def now():
     return time.time()
 
 
+THOROUGH = threading.local()   # set while a "Check thoroughly" runs
+
+
 def cfg(model=None):
-    return sync.Config(clips=int(settings.get("check_clips") or 5), min_clips=int(settings.get("min_clips") or 3),
+    deep = getattr(THOROUGH, "on", False)
+    clips = int(settings.get("check_clips") or 5)
+    return sync.Config(clips=max(clips, 18) if deep else clips,
+                       min_clips=max(int(settings.get("min_clips") or 3), 6) if deep else int(settings.get("min_clips") or 3),
                        clip_seconds=int(settings.get("clip_seconds") or 30),
                        tolerance=float(settings.get("sync_tolerance") or 0.35),
                        skip_edges=int(settings.get("skip_edges_sec") or 120),
@@ -67,7 +73,8 @@ def ep_label(eps):
 JOB_NAMES = {"full_scan": "Sync library", "sync_item": "Sync", "survey_item": "Check (report)", "check": "Check",
              "check_once": "Check (report)", "check_now": "Check", "fix_now": "Fix", "generate": "Generate",
              "generate_now": "Generate", "bazarr_now": "Try Bazarr", "bazarr": "Try Bazarr", "restore": "Restore",
-             "tidy": "Tidy subtitles", "tidy_now": "Remove other subtitles"}
+             "tidy": "Tidy subtitles", "tidy_now": "Remove other subtitles",
+             "check_deep": "Check thoroughly", "refine_file": "Fine-tune line timing"}
 
 
 def job_text(job):
@@ -118,7 +125,7 @@ class Engine:
         threading.Thread(target=self._scheduler, daemon=True, name="subarr-scheduler").start()
         threading.Thread(target=self._backfill_extras, daemon=True, name="subarr-extras").start()
 
-    URGENT = ("tidy_now", "restore", "fix_now", "check_now", "generate_now", "sync_item", "bazarr_now")
+    URGENT = ("check_deep", "tidy_now", "restore", "fix_now", "check_now", "generate_now", "sync_item", "bazarr_now")
     SYNC = ("full_scan", "survey_item")  # talking to Sonarr/Radarr is cheap: not limited by the schedule
     HEAVY = ("generate",)
 
@@ -587,6 +594,50 @@ class Engine:
                    "players showed as text. Timing and words are unchanged; each original can be restored.")
         return n
 
+    def queue_refine_existing(self):
+        """Once (0.19): fine-tune the line timing of subtitles Subarr already re-timed or generated. Queued as
+        background work, so it follows the check hours and shows on the Tasks page."""
+        if settings.get("_refine_v") == 1 or not settings.get("refine_lines"):
+            return 0
+        n = 0
+        for f in db.q("SELECT app, file_id, source FROM files WHERE status IN ('fixed', 'generated')"):
+            if (db.jload(f["source"], {}) or {}).get("written"):
+                n += bool(self.enqueue("refine_file", f["app"], f["file_id"]))
+        settings.set("_refine_v", 1)
+        if n:
+            db.log("info", f"Queued {n} subtitle(s) for line fine-tuning",
+                   "Subtitles Subarr re-timed or generated before 0.19 get each line moved onto the speech, in the "
+                   "background during your check hours. See Tasks to pause or cancel.")
+        return n
+
+    def job_refine_file(self, app, file_id):
+        """Fine-tune one subtitle Subarr wrote earlier (restorable)."""
+        f = db.q1("SELECT * FROM files WHERE app=? AND file_id=?", (app, file_id))
+        if not f or f["status"] not in ("fixed", "generated") or settings.get("dry_run"):
+            return
+        src = db.jload(f["source"], {}) or {}
+        path = src.get("written")
+        if not path or not os.path.isfile(path) or db.q1(
+                "SELECT 1 FROM changes WHERE app=? AND file_id=? AND kind='refine' AND path=?", (app, file_id, path)):
+            return
+        local = settings.map_path(f["path"])
+        audio_n = src.get("audio_n")
+        if audio_n is None:
+            info = media.probe(local)
+            target = languages.primary()
+            tracks = (info or {}).get("audio") or []
+            audio_n = next((a["n"] for a in tracks if a["lang"] == target), tracks[0]["n"] if tracks else 0)
+        sub = subs.load(path)
+        new, note = self.fine_tune(local, audio_n, sub)
+        if new is None:
+            return
+        writer.save(app, f["item_id"], file_id, "refine", path, new.dumps(), extra={"why": note.strip()})
+        db.x("UPDATE files SET sig=? WHERE app=? AND file_id=?", (local_sig(local), app, file_id))
+        it = db.q1("SELECT title FROM items WHERE app=? AND item_id=?", (app, f["item_id"])) or {}
+        db.log("fixed", f"Fine-tuned {it.get('title', '?')} {f['label'] if app == 'sonarr' else ''}".strip(),
+               note.strip() + " Restore puts the previous timing back.", app, f["item_id"], file_id)
+        self.media_changed(app, f)
+
     def restore_removed_sdh(self):
         """Once (0.18.1): "Remove other subtitles" used to remove your language's SDH and forced subtitle files
         too. Put back the ones still in the backup folder, unless that episode already has one."""
@@ -642,7 +693,8 @@ class Engine:
         """Files checked before Subarr counted other subtitles: count them once, slowly, in the background."""
         time.sleep(30)
         for fix in (self.rename_tagged_files, self.repair_removed_written, self.clean_written_srt,
-                    self.learn_names_backfill, self.recase_generated, self.restore_removed_sdh):
+                    self.learn_names_backfill, self.recase_generated, self.restore_removed_sdh,
+                    self.queue_refine_existing):
             try:
                 fix()
             except Exception:  # noqa: BLE001
@@ -1017,8 +1069,18 @@ class Engine:
     def fix(self, app, f, item, name, local, src, sub, v, duration, manual):
         file_id = f["file_id"]
         new = sync.apply_fix(sub, v)
-        vv = sync.verify(self.clip_fn(local, src["audio_n"]), new, src["lang"], src.get("audio_lang"), duration, cfg(),
-                         **(src.get("check_kw") or {}))
+        fine, fine_note = self.fine_tune(local, src["audio_n"], new)
+        vv = None
+        if fine is not None:   # check the fine-tuned version; if it somehow doesn't confirm, the plain re-time
+            vv = sync.verify(self.clip_fn(local, src["audio_n"]), fine, src["lang"], src.get("audio_lang"), duration,
+                             cfg(), **(src.get("check_kw") or {}))
+            if vv["kind"] == "in_sync":
+                new = fine
+            else:
+                vv, fine_note = None, ""
+        if vv is None:
+            vv = sync.verify(self.clip_fn(local, src["audio_n"]), new, src["lang"], src.get("audio_lang"), duration,
+                             cfg(), **(src.get("check_kw") or {}))
         if vv["kind"] != "in_sync":
             msg = f"{v['detail']} Re-timing didn't check out ({vv['detail']})"
             anime = self.is_anime(item)
@@ -1042,12 +1104,35 @@ class Engine:
         cid = writer.save(app, f["item_id"], file_id, "retime", path, new.dumps(), replace,
                           {"verdict": v["kind"], "detail": v["detail"]})
         extra = self.strip_if_bad(app, f, local, src, bad=True)
-        msg = f"{v['detail']} Re-timed and confirmed: {vv['detail']}{extra}"
+        msg = f"{v['detail']} Re-timed and confirmed: {vv['detail']}{fine_note}{extra}"
         self._set(app, file_id, status="fixed", detail=msg, sig=local_sig(local),
                   source=json.dumps({**src, "written": path, "change": cid}))
         db.log("fixed", f"Re-timed {name}", msg, app, f["item_id"], file_id)
         notify.send("fixed", f"Re-timed {name}", msg)
         self.media_changed(app, f)
+
+    def speech(self, local, audio_n, samples=None):
+        """Where someone is talking in the whole file: [(start, end)] seconds."""
+        if samples is None:
+            self.checkpoint()
+            samples = media.audio(local, audio_n)
+        self.checkpoint()
+        return asr.backend.vad(samples)
+
+    def fine_tune(self, local, audio_n, sub, samples=None):
+        """Line-by-line timing (see refine.py). (new subtitle or None, note for the detail text)."""
+        if not settings.get("refine_lines"):
+            return None, ""
+        try:
+            new, st = refine.refine(sub, self.speech(local, audio_n, samples))
+        except Cancelled:
+            raise
+        except Exception as e:  # noqa: BLE001 - only an extra polish
+            log.warning("fine-tuning failed: %s", e)
+            return None, ""
+        if new is None:
+            return None, ""
+        return new, f" Fine-tuned {st['moved']} of {st['lines']} lines onto the speech (typical move {st['median_shift']:.2f}s)."
 
     # ------------------------------------------------------------- replacing: Bazarr first, then Whisper
     @staticmethod
@@ -1530,6 +1615,10 @@ class Engine:
             self._set(app, file_id, status="review", detail=str(e))
             db.log("review", f"Couldn't generate {name}", str(e), app, f["item_id"], file_id)
             return self.refresh_item(app, f["item_id"])
+        fine, fine_note = self.fine_tune(local, audio["n"], sub, samples)
+        if fine is not None:
+            sub = fine
+            info["fine"] = fine_note.strip()
         del samples
         # the bad subtitle (if it was a file) is moved aside so players don't pick it
         replace = []
@@ -1553,6 +1642,8 @@ class Engine:
             msg = (f"Generated {info['lines']} lines ({how} with the {info['model']} model, {took / 60:.0f} min)."
                    + (f" Name hints: {hints[:120]}{'…' if len(hints) > 120 else ''}." if hints else "")
                    + (" The old subtitle was moved to the backup folder." if replace else ""))
+        if info.get("fine"):
+            msg += " " + info["fine"]
         if regen:
             msg = "Regenerated. " + msg.replace(" The old subtitle was moved to the backup folder.", "") + \
                 " The previous version was kept (Restore original goes back to it)."
@@ -1589,6 +1680,15 @@ class Engine:
 
     def job_check_now(self, app, file_id):
         self.job_check(app, file_id, manual=False, forced=True)
+
+    def job_check_deep(self, app, file_id):
+        """Check thoroughly: 18 spots across the whole runtime instead of 5, to catch one bad scene or a slow
+        drift the quick check can miss. A few minutes per episode."""
+        THOROUGH.on = True
+        try:
+            self.job_check(app, file_id, manual=False, forced=True)
+        finally:
+            THOROUGH.on = False
 
     def job_fix_now(self, app, file_id):
         """Fix button: re-check (the file may have changed) and re-time even if auto-fix is off."""

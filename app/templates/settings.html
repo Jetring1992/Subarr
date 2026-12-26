@@ -61,6 +61,7 @@
   {{ tog('anime_auto_generate', 'Let Whisper generate for anime on its own', "Off: for anime only Bazarr is asked automatically (human subtitles are much better than Whisper's translation); Generate still works when you press it.") }}
   {{ inp('anime_dub_tolerance', 'Anime: allowed gap when only a dub can be checked (seconds)', 'number', "With no Japanese track, the timing is checked against the dub, whose lines are close to the original's but not exact. Default 0.75.") }}
   {{ tog('check_forced', 'Also check forced subtitles', 'Forced tracks only cover signs and foreign lines, so there is usually too little to check.') }}
+  {{ tog('refine_lines', 'Fine-tune each line', "After Generate and Fix, move each line's start and end onto the moment speech starts and stops (up to half a second), so lines don't pop up early or linger. Words never change; it's kept only if it lines up better. Adds a few seconds to Generate and about half a minute to Fix.") }}
   {{ tog('keep_sdh_forced', 'Keep SDH and forced subtitles in my language', "When you press Remove other subtitles, one SDH (hearing impaired / CC) and one forced subtitle in your language stay alongside the one that checked out. The automatic clean-up always keeps them.") }}
   {{ tog('clean_codes', 'Clean formatting codes out of subtitle files', "Some .srt files carry codes from another format, like \\h or {\\i1}, which most players show as text. Subarr removes them from the files it checks or writes (italics are kept). Timing and words don't change, and the original can be restored.") }}
   {{ tog('subs_only_mine', 'Keep only my language\'s subtitles', "For monitored shows and movies: remove subtitles in other languages (embedded tracks and files next to the video), and extra copies of your language, so what's left is one regular, one SDH and one forced. Once a subtitle checks out, other regular ones in your language go too, including a bad one Subarr replaced. Untagged subtitles are kept. Remux only, never re-encoded; originals are kept for Restore. With Dubbarr connected, Dubbarr follows this too and does the remux. Turn off to keep every subtitle.") }}
@@ -103,7 +104,7 @@
   {{ inp('check_clips', 'Spots to check per file', 'number') }}
   {{ inp('min_clips', 'Minimum usable spots for a verdict', 'number', 'Fewer than this and the file goes to Needs review.') }}
   {{ inp('clip_seconds', 'Clip length (seconds)', 'number') }}
-  {{ inp('sync_tolerance', 'In-sync tolerance (seconds)', 'number', 'Gaps smaller than this count as in sync. 0.35 is hard to notice.') }}
+  {{ inp('sync_tolerance', 'In-sync tolerance (seconds)', 'number', 'Gaps smaller than this count as in sync. 0.35 is hard to notice; 0.2 if you are sensitive to small offsets (more files get re-timed).') }}
   {{ inp('skip_edges_sec', 'Skip the first/last (seconds)', 'number', 'Openings and end credits.') }}
 </div>
 

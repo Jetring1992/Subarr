@@ -37,9 +37,19 @@ A re-timed subtitle is checked again at **new** spots, not the ones the fix was 
 
 If an old subtitle has the right words but its timing is a mess, Subarr keeps its lines (names, punctuation, song labels) and places each one where it's actually spoken, instead of writing new text.
 
+## Line-by-line fine-tuning
+
+Re-timing moves a whole subtitle (or each part after a cut) by one amount, and Whisper's word times are often a little early or late. So after **Fix** and **Generate**, Subarr also moves each line's start onto the moment speech starts, and its end onto the moment speech stops (plus a short tail), by at most half a second. It never lets lines run into each other or become too short to read, and leaves songs, signs and sound descriptions alone. Words never change, and the result is kept only if lines and speech line up better than before (and, for Fix, only if the confirmation check still passes).
+
+It adds a few seconds to Generate and about half a minute to Fix (it reads the whole audio track once; the GPU isn't used). Subtitles Subarr re-timed or generated before 0.19 are fine-tuned once in the background, during your check hours, each with a Restore. Turn it off with Settings → *Fine-tune each line*.
+
+## Check thoroughly
+
+The normal check listens at 5 spots. **Check thoroughly** (on each episode) listens at 18 spread across the whole runtime, which catches one bad scene or a slow drift the quick check can miss. It takes a few minutes per episode. Settings → *In-sync tolerance* sets how close counts as in sync: 0.35 s by default, 0.2 s if you notice small offsets.
+
 ## Seeing the details
 
-On an episode, open **Spots checked** to see every spot: the gap it measured, how (words or timing), or why it was skipped.
+On an episode, open **Spots checked** to see every spot: the gap it measured, how (words or timing), or why it was skipped. A small chart shows the gap across the episode: dots inside the shaded band are in sync, dots above it are late, below it early, and × is a spot where nothing matched. A line of dots climbing steadily is a drift; a sudden step is a different cut.
 
 ## Picture subtitles (PGS / VobSub)
 

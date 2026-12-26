@@ -9,6 +9,22 @@
 {%- if g.gen %} {{ modelmenu('/api/files/generate', g.gen, 'Generate all (' ~ g.gen|length ~ ')', small, 'Generate new subtitles with Whisper for the ' ~ g.gen|length ~ ' file(s) in ' ~ where ~ ' that are missing one or can\'t be fixed? On a CPU this can take a while.') }}{% endif %}
 {%- if g.good %} <button class="{{ cls }}" data-post="/api/files/cleanup" data-body='{"app":"{{ app_name }}","ids":{{ g.good|tojson }}}' data-confirm="For the files in {{ where }} with a subtitle that checked out: remove every other subtitle{% if keep_sdh %} except one SDH and one forced in your language{% endif %}{% if g.extras %} ({{ g.extras }} in all){% endif %} (files next to them and tracks in the videos)? Originals are kept for Restore." title="Keep only the subtitle that checked out">Remove other subtitles{% if g.extras %} ({{ g.extras }}){% endif %}</button>{% endif %}
 {%- endmacro %}
+{% macro gapchart(ws, tol) -%}
+{%- set ok = ws|selectattr('status','equalto','ok')|list %}
+{%- if ws|length >= 3 %}
+{%- set tmax = (ws|map(attribute='t')|max) + 60 %}
+{%- set lim = [2.0, (ok|map(attribute='offset')|map('abs')|max) if ok else 0]|max %}
+<svg class="gapchart" viewBox="0 0 300 70" role="img" aria-label="Gap between subtitle and speech across the episode">
+  <rect x="0" y="{{ 35 - tol / lim * 30 }}" width="300" height="{{ tol / lim * 60 }}" class="band"/>
+  <line x1="0" y1="35" x2="300" y2="35" class="axis"/>
+  {%- for w in ws %}{% set x = 6 + w.t / tmax * 288 %}
+  {%- if w.status == 'ok' %}<circle cx="{{ x }}" cy="{{ 35 - w.offset / lim * 30 }}" r="3" class="{{ 'in' if w.offset|abs <= tol else 'out' }}"><title>{{ w.t|mmss }}: {{ '%+.2f'|format(w.offset) }}s</title></circle>
+  {%- elif w.status == 'nomatch' %}<text x="{{ x }}" y="39" class="nm" text-anchor="middle">×<title>{{ w.t|mmss }}: no match</title></text>{% endif %}
+  {%- endfor %}
+  <text x="2" y="9" class="lab">+{{ '%.1f'|format(lim) }}s late</text><text x="2" y="68" class="lab">−{{ '%.1f'|format(lim) }}s early</text>
+</svg>
+{%- endif %}
+{%- endmacro %}
 {% macro modelmenu(url, ids, label, small, confirm, used='', with_default=True) -%}
 <details class="tbmenu regen"><summary class="btn{{ ' sm' if small }}" title="Pick the Whisper model">{{ label }} ▾</summary>
   <div class="menu">
@@ -70,6 +86,7 @@
         {% if f.src.written %}<div class="sub">Wrote: {{ f.src.written|basename }}{% if f.ours and f.model %} · made with the {{ f.model }} model{% endif %}</div>{% endif %}
         {% if f.v.windows %}
         <details data-key="spots-{{ f.file_id }}"><summary class="sub">Spots checked ({{ f.v.windows|selectattr('status','equalto','ok')|list|length }} of {{ f.v.windows|length }} usable, {{ f.v.mode }} mode)</summary>
+          {{ gapchart(f.v.windows, tol) }}
           <table class="mini"><tbody>
           {% for w in f.v.windows %}<tr><td class="mono">{{ w.t|mmss }}</td><td>{% if w.status == 'ok' %}<span class="g">{{ '%+.2f'|format(w.offset) }}s</span>{% elif w.status == 'nomatch' %}<span class="r">no match</span>{% else %}<span class="sub" style="display:inline">skipped</span>{% endif %}</td><td class="sub">{{ w.note }}{% if w.probe %} · locating the jump{% endif %}{% if w.try and w.try > 1 %} · retry {{ w.try - 1 }}{% endif %}</td></tr>{% endfor %}
           </tbody></table>
@@ -78,6 +95,7 @@
       <td class="eacts">
         {% set ids = '{"app":"' ~ app_name ~ '","ids":[' ~ f.file_id ~ ']}' %}
         <button class="btn sm" data-post="/api/files/check" data-body='{{ ids }}'>Check</button>
+        <button class="btn sm" data-post="/api/files/deep" data-body='{{ ids }}' title="18 spots across the whole episode instead of 5: catches one bad scene or a slow drift. Takes a few minutes.">Check thoroughly</button>
         {% if f.status == 'out_of_sync' %}<button class="btn sm pri" data-post="/api/files/fix" data-body='{{ ids }}'>Fix</button>{% endif %}
         {% if bazarr_on and f.status in ('bad','missing','image_only','review','out_of_sync','trusted') %}<button class="btn sm" data-post="/api/files/bazarr" data-body='{{ ids }}' title="Ask Bazarr for another subtitle and check each one">Try Bazarr</button>{% endif %}
         {% if f.status in ('bad','missing','image_only','review','out_of_sync','in_sync','trusted','replaced') and not (f.ours and f.status in ('generated','fixed')) %}{{ modelmenu('/api/files/generate', [f.file_id], 'Generate', True, 'Generate a new subtitle with Whisper? On a CPU this can take a while.') }}{% endif %}

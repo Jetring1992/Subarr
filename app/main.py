@@ -16,7 +16,7 @@ from fastapi.templating import Jinja2Templates
 from . import arr, asr, auth, bazarr, db, languages, notify, peer, settings, vocab, writer
 from .engine import JOB_NAMES, engine, job_text
 
-__version__ = "0.18.1"
+__version__ = "0.19.0"
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -199,6 +199,7 @@ def job_label(job):
     names = {"full_scan": "Syncing library", "check": "Checking", "check_now": "Checking", "fix_now": "Fixing",
              "generate": "Generating", "generate_now": "Generating", "sync_item": "Syncing", "restore": "Restoring",
              "tidy": "Tidying subtitles", "tidy_now": "Removing other subtitles", "bazarr_now": "Asking Bazarr",
+             "check_deep": "Checking thoroughly", "refine_file": "Fine-tuning line timing",
              "bazarr": "Asking Bazarr", "survey_item": "Checking"}
     if not job:
         return ""
@@ -464,7 +465,7 @@ def item_page(request: Request, app_name: str, item_id: int):
     item["anime_why"] = engine.anime_reason(item)
     auto_item = dict(item, anime=None)
     item["anime_auto"] = engine.anime_reason(auto_item)
-    return render(request, "item.html", keep_sdh=settings.get("keep_sdh_forced"), item=item, app_name=app_name, seasons=seasons, log=log, bulk=bulk,
+    return render(request, "item.html", keep_sdh=settings.get("keep_sdh_forced"), tol=float(settings.get("sync_tolerance") or 0.35), item=item, app_name=app_name, seasons=seasons, log=log, bulk=bulk,
                   dubbarr_link=peer.link(f"/item/{app_name}/{item_id}") if peer.configured() else "",
                   s=item["s"] if "s" in item else db.jload(item["summary"], {}) or {})
 
@@ -769,6 +770,9 @@ async def api_files(request: Request, action: str):
         if action == "check":
             db.x("UPDATE files SET status='unchecked' WHERE app=? AND file_id=? AND status='ignored'", (app_name, fid))
             engine.enqueue("check_now", app_name, fid)
+        elif action == "deep":
+            db.x("UPDATE files SET status='unchecked' WHERE app=? AND file_id=? AND status='ignored'", (app_name, fid))
+            engine.enqueue("check_deep", app_name, fid)
         elif action == "fix":
             engine.enqueue("fix_now", app_name, fid)
         elif action == "generate":
@@ -821,7 +825,7 @@ SETTING_TYPES = {
     "sonarr_url": str, "sonarr_api_key": str, "radarr_url": str, "radarr_api_key": str,
     "auth_method": str, "auth_required": str, "dry_run": bool, "scan_interval_min": int, "path_mappings": str,
     "subtitle_language": str, "monitor_new": bool, "auto_fix": bool, "auto_generate_missing": bool, "auto_generate_bad": bool,
-    "assume_untagged_sidecar": bool, "check_forced": bool, "trust_disc_subs": bool, "remove_bad_embedded": bool, "subs_only_mine": bool, "subs_also_keep": str, "clean_codes": bool, "keep_sdh_forced": bool,
+    "assume_untagged_sidecar": bool, "check_forced": bool, "trust_disc_subs": bool, "remove_bad_embedded": bool, "subs_only_mine": bool, "subs_also_keep": str, "clean_codes": bool, "keep_sdh_forced": bool, "refine_lines": bool,
     "bazarr_set_profile": bool, "bazarr_profile": str,
     "check_clips": int, "min_clips": int, "clip_seconds": int, "sync_tolerance": float, "skip_edges_sec": int,
     "whisper_device": str, "check_model": str, "generate_model": str, "cpu_threads": int, "quiet_hours": str,

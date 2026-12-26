@@ -107,5 +107,21 @@ check(vocab.fix_case("pay the bill", vocab.case_map(["Bill"], allow_ambiguous=["
       "an ambiguous name is used only when you list it yourself")
 check(vocab.fix_case("standing by the stand", cm) == "standing by the stand", "no partial words")
 
+# line-by-line fine-tuning onto speech
+from app import refine  # noqa: E402
+t = ("1\n00:00:01,300 --> 00:00:02,400\nHello there.\n\n2\n00:00:04,350 --> 00:00:06,700\nHow are you?\n\n"
+     "3\n00:00:08,000 --> 00:00:09,200\n[door slams]\n")
+new, st = refine.refine(subs.parse(t, "srt"), [(1.0, 2.5), (4.0, 6.0), (8.0, 9.0)])
+c = new.cues if new else []
+check(new is not None and abs(c[0].start - 1.0) < .01 and abs(c[1].start - 4.0) < .01 and st["after"] > st["before"],
+      f"lines moved onto the speech starts -> {[(x.start, x.end) for x in c]}")
+check(c and c[2].start == 8.0 and c[2].end == 9.2, "sound descriptions are left alone")
+check(all(c[i].end <= c[i + 1].start for i in range(len(c) - 1)), "lines never run into each other")
+far = refine.refine(subs.parse("1\n00:00:03,000 --> 00:00:04,000\nHi.\n", "srt"), [(1.0, 2.0)])[0]
+check(far is None, "no speech within half a second: the line stays")
+two = ("1\n00:00:01,000 --> 00:00:03,000\nA\n\n2\n00:00:02,000 --> 00:00:04,000\nB\n")
+nb = refine.refine(subs.parse(two, "srt"), [(1.2, 3.8)])[0]
+check(nb is None or nb.cues[1].start <= 2.5, "overlapping speakers are not pushed apart")
+
 print("ALL PASSED" if ok else "SOME TESTS FAILED")
 sys.exit(0 if ok else 1)

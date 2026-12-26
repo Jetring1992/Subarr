@@ -285,3 +285,12 @@ table.eps td.eacts>*{margin:2px 0}
   table.eps td:nth-child(3){grid-column:1/-1;max-width:none!important}
   table.eps td.eacts{grid-column:1/-1;text-align:left;white-space:normal}
 }
+
+/* gap chart under "Spots checked": dots are the gap at each spot, the band is "in sync" */
+.gapchart{display:block;width:100%;max-width:420px;height:auto;margin:6px 0}
+.gapchart .band{fill:rgba(53,196,154,.12)}
+.gapchart .axis{stroke:var(--line);stroke-width:1}
+.gapchart circle.in{fill:var(--green,#35c49a)}
+.gapchart circle.out{fill:var(--yellow,#e0a63a)}
+.gapchart .nm{fill:var(--red,#e5534b);font-size:12px}
+.gapchart .lab{fill:var(--muted);font-size:8px}

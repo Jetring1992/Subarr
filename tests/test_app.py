@@ -258,6 +258,7 @@ threading.Thread(target=lambda: uvicorn.run(mock, host="127.0.0.1", port=PORT, l
 time.sleep(1.5)
 
 from app import asr, db, settings  # noqa: E402
+from app import subs as subs_mod  # noqa: E402
 from app import engine as engine_mod  # noqa: E402
 from app.engine import engine  # noqa: E402
 from app.main import app  # noqa: E402
@@ -964,6 +965,33 @@ with TestClient(app, base_url="http://localhost") as c:
     check(n == 1 and "Stan, I think Francine's home." in txt, f"generated subtitle capitalised -> {txt!r}")
     os.remove(gpath)
     db.x("UPDATE files SET status=?, source=? WHERE app='sonarr' AND file_id=106", (keep6["status"], keep6["source"]))
+
+    # ---- fine-tune an existing generated subtitle whose lines are a little late
+    gpath = stem[1] + ".en.srt"
+    keep1 = fstat(1)
+    with open(gpath, "w") as fh:
+        fh.write(fixtures.srt([(s_ + .3, e_ + .3, t_) for s_, e_, t_ in truth]))
+    db.x("UPDATE files SET status='generated', source=? WHERE app='sonarr' AND file_id=101",
+         (json.dumps({"kind": "generated", "written": gpath, "audio_n": 0}),))
+    engine.job_refine_file("sonarr", 101)
+    ch = db.q1("SELECT kind FROM changes WHERE app='sonarr' AND file_id=101 ORDER BY id DESC LIMIT 1")
+    got = subs_mod.load(gpath).cues
+    late = sorted(c.start - s_ for c, (s_, _, _) in zip(got, truth))
+    check(ch and ch["kind"] == "refine" and late[len(late) // 2] < .2,
+          f"fine-tuning moved late lines back onto the speech (median {late[len(late) // 2]:+.2f}s)")
+    n0 = db.q1("SELECT COUNT(*) n FROM changes WHERE kind='refine'")["n"]
+    engine.job_refine_file("sonarr", 101)
+    check(db.q1("SELECT COUNT(*) n FROM changes WHERE kind='refine'")["n"] == n0, "only once per file")
+    r = c.post("/api/files/deep", headers=H, json={"app": "sonarr", "ids": [104]})
+    check(r.status_code == 200 and any(j[0] == "check_deep" for _, j in engine.lanes["urgent"]), "Check thoroughly is queued")
+    engine.cancel()
+    engine.job_check_deep("sonarr", 104)
+    nw = len((db.jload(fstat(4)["verdict"], {}) or {}).get("windows") or [])
+    check(nw >= 12, f"Check thoroughly looks at many more spots -> {nw}")
+    page = c.get("/item/sonarr/1").text
+    check("Check thoroughly" in page and 'class="gapchart"' in page, "episode page: Check thoroughly and the gap chart")
+    os.remove(gpath)
+    db.x("UPDATE files SET status=?, source=? WHERE app='sonarr' AND file_id=101", (keep1["status"], keep1["source"]))
 
     # ---- Backups: see how much room they take, clear them
     u = c.get("/api/backups", headers=H).json()

@@ -2,6 +2,12 @@
 
 Subarr is created and maintained by [Jetring1992](https://github.com/Jetring1992). New versions are listed on the [Releases](https://github.com/Jetring1992/Subarr/releases) page, which starts at 0.16.3; earlier versions are below.
 
+## 0.19.0 (2026-12-26)
+
+- Fine-tune each line onto the speech after Generate and Fix (and once for earlier ones, in the background)
+- Check thoroughly: 18 spots instead of 5
+- A gap chart under Spots checked
+
 ## 0.18.1 (2026-12-09)
 
 - Remove other subtitles keeps your language's SDH and forced subtitles (setting, on by default); SDH files it had removed are put back from the backup folder; SDH tracks titled CC/HI/hearing are recognised
