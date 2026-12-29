@@ -9,6 +9,7 @@ LABEL org.opencontainers.image.authors="Jetring1992" \
 ARG WHISPER_MODEL=small
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
+    MALLOC_ARENA_MAX=2 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     SUBARR_CONFIG=/config \

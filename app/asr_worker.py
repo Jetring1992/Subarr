@@ -40,8 +40,15 @@ def serve(conn, model_dir, extra_dir):
         if cmd == "ping":
             conn.send(("ok", None))
             continue
+        if cmd == "vad":
+            try:
+                conn.send(("ok", vad_pieces(np.memmap(arg["path"], dtype=np.float32, mode="r"), arg["min_silence_ms"])))
+            except Exception as e:  # noqa: BLE001
+                conn.send(("error", f"{e.__class__.__name__}: {e}"))
+            continue
         try:
-            samples = np.load(arg["path"])
+            p = arg["path"]
+            samples = np.memmap(p, dtype=np.float32, mode="r") if p.endswith(".f32") else np.load(p)
             if fake:
                 time.sleep(float(os.environ.get("SUBARR_FAKE_WHISPER_DELAY") or 0))
                 conn.send(("ok", {"words": [], "segments": [(0.0, samples.size / 16000, "", 0.9)],
@@ -75,6 +82,29 @@ def serve(conn, model_dir, extra_dir):
                               "language_probability": float(info.language_probability), "pid": os.getpid()}))
         except Exception as e:  # noqa: BLE001 - report it; the parent decides
             conn.send(("error", f"{e.__class__.__name__}: {e}"))
+
+
+def vad_pieces(samples, min_silence_ms, piece=600, overlap=5):
+    """Speech regions of a long recording, ten minutes at a time (a piece is copied out of the memory map, so
+    memory stays flat however long the film is)."""
+    import numpy as np
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+    sr = 16000
+    opts = VadOptions(min_silence_duration_ms=min_silence_ms, speech_pad_ms=100, min_speech_duration_ms=150)
+    out = []
+    n, step = len(samples), piece * sr
+    for a in range(0, n, step):
+        lo, hi = max(0, a - overlap * sr), min(n, a + step + overlap * sr)
+        chunk = np.array(samples[lo:hi], dtype=np.float32)
+        for r in get_speech_timestamps(chunk, opts):
+            s, e = (r["start"] + lo) / sr, (r["end"] + lo) / sr
+            if e <= a / sr or s >= (a + step) / sr:   # belongs to the neighbouring piece
+                continue
+            if out and s <= out[-1][1] + 0.05:
+                out[-1][1] = max(out[-1][1], e)
+            else:
+                out.append([s, e])
+    return [tuple(x) for x in out]
 
 
 if __name__ == "__main__":

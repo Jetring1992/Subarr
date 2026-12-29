@@ -32,3 +32,7 @@ Use the GPU image (`ghcr.io/jetring1992/subarr:cuda`, or the *Subarr-GPU* Unraid
 Whisper runs in a separate process that is **stopped after 5 minutes idle** (Settings → *Release the GPU after*), which frees the GPU's memory. Some dashboards (Unraid's GPU plugin, `nvidia-smi`) list a container as "using the GPU" whenever the GPU is passed through to it, even with nothing running. Check the memory used instead: it drops to zero once Whisper is released.
 
 The check model and the generate model are separate, so checks can stay on `small` while generation uses `large-v3-turbo`.
+
+## Memory
+
+Subarr itself needs around 150–300 MB. While Whisper is working, its separate process adds roughly 1–2 GB (the model and, with a GPU, NVIDIA's libraries); it's stopped after *Release the GPU after* minutes idle, and that memory goes with it. Whole audio tracks (for generating and fine-tuning) are decoded to a temporary file rather than held in memory, and speech detection over a whole film runs in pieces, so long films don't make Subarr balloon.

@@ -219,20 +219,36 @@ class WhisperBackend:
         opts = VadOptions(min_silence_duration_ms=min_silence_ms, speech_pad_ms=100, min_speech_duration_ms=150)
         return [(s["start"] / SR, s["end"] / SR) for s in get_speech_timestamps(samples, opts)]
 
+    def vad_long(self, samples, min_silence_ms=300):
+        """Speech regions of a whole file, worked out in the Whisper process (released when idle) in pieces, so
+        Subarr's own memory doesn't grow with the length of the film."""
+        path = getattr(samples, "filename", None)
+        if path is None:
+            return self.vad(samples, min_silence_ms)
+        return [tuple(x) for x in self._call("vad", {"path": path, "min_silence_ms": min_silence_ms})]
+
     def transcribe(self, samples, model_name, language=None, task="transcribe", full=False, hotwords=None):
         import tempfile
-        with tempfile.NamedTemporaryFile(suffix=".npy", dir=os.environ.get("SUBARR_TMP") or None, delete=False) as fh:
-            path = fh.name
+        mapped = getattr(samples, "filename", None)   # a whole track already on disk: Whisper reads it from there
+        if mapped:
+            path = None
+        else:
+            with tempfile.NamedTemporaryFile(suffix=".npy", dir=os.environ.get("SUBARR_TMP") or None,
+                                             delete=False) as fh:
+                path = fh.name
         try:
-            np.save(path, np.ascontiguousarray(samples, dtype=np.float32))
+            if path:
+                np.save(path, np.ascontiguousarray(samples, dtype=np.float32))
             res = self._call("transcribe", {
-                "path": path, "model": model_name, "device": device(), "cpu_threads": int(settings.get("cpu_threads") or 0),
+                "path": mapped or path, "model": model_name, "device": device(),
+                "cpu_threads": int(settings.get("cpu_threads") or 0),
                 "language": language, "task": task, "full": full, "hotwords": hotwords})
         finally:
-            try:
-                os.remove(path)
-            except OSError:
-                pass
+            if path:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
         words = [Word(*w) for w in res["words"]]
         return Transcript(words, [tuple(x) for x in res["segments"]], res["language"], res["language_probability"])
 

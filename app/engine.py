@@ -29,6 +29,18 @@ def now():
     return time.time()
 
 
+def release_memory():
+    """Hand memory freed by a job back to the system (Python and glibc keep it otherwise, so the container
+    looks as big as its biggest job ever was)."""
+    import gc
+    gc.collect()
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:  # noqa: BLE001 - not glibc: nothing to do
+        pass
+
+
 THOROUGH = threading.local()   # set while a "Check thoroughly" runs
 
 
@@ -278,6 +290,7 @@ class Engine:
             db.log("error", "Internal error", f"{job[0]}: {e.__class__.__name__}: {e}")
         finally:
             self.current, self.stopping = None, False
+            release_memory()
 
     def _scheduler(self):
         time.sleep(5)
@@ -1113,11 +1126,12 @@ class Engine:
 
     def speech(self, local, audio_n, samples=None):
         """Where someone is talking in the whole file: [(start, end)] seconds."""
-        if samples is None:
-            self.checkpoint()
-            samples = media.audio(local, audio_n)
         self.checkpoint()
-        return asr.backend.vad(samples)
+        if samples is not None:
+            return asr.backend.vad_long(samples)
+        with media.AudioFile(local, audio_n) as af:
+            self.checkpoint()
+            return asr.backend.vad_long(af.samples)
 
     def fine_tune(self, local, audio_n, sub, samples=None):
         """Line-by-line timing (see refine.py). (new subtitle or None, note for the detail text)."""
@@ -1604,22 +1618,26 @@ class Engine:
                                [item.get("title") or ""] + [x for x in (f.get("ep_title") or "").split(" / ") if x])
         casing = vocab.case_map(mine, names, show, allow_ambiguous=mine)
         t = now()
-        samples = media.audio(local, audio["n"])
-        if samples.size < asr.SR * 10:
-            self._set(app, file_id, status="error", detail="Couldn't read the audio.")
-            return self.refresh_item(app, f["item_id"])
+        track = media.AudioFile(local, audio["n"])   # on disk, not in memory: see media.AudioFile
         try:
-            sub, info = generate.generate(samples, audio["lang"], target, model=model, hotwords=hints, old=old,
-                                          names=casing)
-        except generate.GenerateError as e:
-            self._set(app, file_id, status="review", detail=str(e))
-            db.log("review", f"Couldn't generate {name}", str(e), app, f["item_id"], file_id)
-            return self.refresh_item(app, f["item_id"])
-        fine, fine_note = self.fine_tune(local, audio["n"], sub, samples)
-        if fine is not None:
-            sub = fine
-            info["fine"] = fine_note.strip()
-        del samples
+            samples = track.samples
+            if samples.size < asr.SR * 10:
+                self._set(app, file_id, status="error", detail="Couldn't read the audio.")
+                return self.refresh_item(app, f["item_id"])
+            try:
+                sub, info = generate.generate(samples, audio["lang"], target, model=model, hotwords=hints, old=old,
+                                              names=casing)
+            except generate.GenerateError as e:
+                self._set(app, file_id, status="review", detail=str(e))
+                db.log("review", f"Couldn't generate {name}", str(e), app, f["item_id"], file_id)
+                return self.refresh_item(app, f["item_id"])
+            fine, fine_note = self.fine_tune(local, audio["n"], sub, samples)
+            if fine is not None:
+                sub = fine
+                info["fine"] = fine_note.strip()
+            del samples
+        finally:
+            track.close()   # the temporary audio file goes, whatever happened
         # the bad subtitle (if it was a file) is moved aside so players don't pick it
         replace = []
         if regen:

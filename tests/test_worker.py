@@ -51,6 +51,16 @@ os.environ["SUBARR_FAKE_WHISPER_DELAY"] = "0"
 b.unload()
 t = b.transcribe(np.zeros(16000, dtype=np.float32), "small")
 check(t.language == "en", "and the next job runs normally")
+# long speech detection runs in the worker, in pieces, from a file on disk
+from app import media  # noqa: E402
+from tests import fixtures  # noqa: E402
+d = tempfile.mkdtemp()
+fixtures.build(d, minutes=12)
+with media.AudioFile(os.path.join(d, "episode.mkv"), 0) as af:
+    regions = b.vad_long(af.samples)
+    direct = b.vad(np.array(af.samples))
+check(len(regions) > 3 and abs(len(regions) - len(direct)) <= max(2, len(direct) // 10),
+      f"speech found in the worker matches the direct way ({len(regions)} vs {len(direct)})")
 b.unload()
 check(not b.running(), "unload stops it")
 print("ALL PASSED" if ok else "SOME TESTS FAILED")

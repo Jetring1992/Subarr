@@ -2,6 +2,10 @@
 
 Subarr is created and maintained by [Jetring1992](https://github.com/Jetring1992). New versions are listed on the [Releases](https://github.com/Jetring1992/Subarr/releases) page, which starts at 0.16.3; earlier versions are below.
 
+## 0.19.1 (2026-12-29)
+
+- Much less memory: whole audio tracks go to a temporary file instead of RAM, speech detection for a whole file runs in Whisper's process in 10-minute pieces, and freed memory is handed back after each job (a 90-minute film: about 1.3 GB less at the peak)
+
 ## 0.19.0 (2026-12-26)
 
 - Fine-tune each line onto the speech after Generate and Fix (and once for earlier ones, in the background)

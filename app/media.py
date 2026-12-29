@@ -129,6 +129,39 @@ def audio(path, audio_n=0, start=None, length=None):
         return _read_wav(wav)
 
 
+class AudioFile:
+    """A whole audio track decoded to a temporary raw file (16 kHz mono float32) and opened as a memory map.
+
+    A full episode is ~85 MB as samples and a two-hour film ~460 MB. Holding that in Subarr's own memory (and
+    copying it to Whisper) made it grow and stay big; a file on disk is shared by both processes and is
+    released as soon as the job is done. Use as a context manager; .samples behaves like the array."""
+
+    def __init__(self, path, audio_n=0):
+        self.tmp = tempfile.mkdtemp(dir=TMP_DIR)
+        self.path = os.path.join(self.tmp, "a.f32")
+        self.samples = np.zeros(0, dtype=np.float32)
+        try:
+            r = run(["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-map", f"0:a:{audio_n}", "-vn", "-ac", "1",
+                     "-ar", str(SR), "-f", "f32le", "-acodec", "pcm_f32le", "-y", self.path], timeout=1800)
+            if r.returncode == 0 and os.path.getsize(self.path) >= 4:
+                self.samples = np.memmap(self.path, dtype=np.float32, mode="r")
+            else:
+                log.warning("audio extract failed (%s): %s", path, r.stderr.decode(errors="replace")[-300:])
+        except (subprocess.TimeoutExpired, OSError) as e:
+            log.warning("audio extract failed (%s): %s", path, e)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def close(self):
+        self.samples = np.zeros(0, dtype=np.float32)
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+
 # ------------------------------------------------------------------ embedded subtitles
 
 def extract_sub(path, sub_n, fmt):
